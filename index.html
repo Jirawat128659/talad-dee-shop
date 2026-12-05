@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ตลาดดีเมธอม</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>ตลาดดีเมธอม</h1>
+  <button id="bShop">สินค้า</button>
+  <button id="bCart">ตะกร้า (<span id="count">0</span>)</button>
+  <button id="bOrders">ออเดอร์ของฉัน</button>
+  <span id="auth"></span>
+</header>
+<main id="view">กำลังโหลด...</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="common.js"></script>
+<script>
+let user = null, products = [], settings = {}, cart = {};
+try { cart = JSON.parse(localStorage.getItem('cart')) || {}; } catch {}
+
+function saveCart() {
+  try { localStorage.setItem('cart', JSON.stringify(cart)); } catch {}
+  $('#count').textContent = Object.values(cart).reduce((a, b) => a + b, 0);
+}
+
+async function showShop() {
+  products = check(await db.from('products').select('*').eq('is_active', true).order('id'));
+  for (const id of Object.keys(cart)) {
+    const p = products.find((x) => x.id == id);
+    if (!p || p.stock < 1) delete cart[id]; else cart[id] = Math.min(cart[id], p.stock);
+  }
+  saveCart();
+  $('#view').innerHTML = products.length ? '<div class="grid">' + products.map((p) => `
+    <div class="card">
+      ${p.image_url ? `<img src="${esc(p.image_url)}" alt="">` : ''}
+      <b>${esc(p.name)}</b>
+      <span class="muted">${esc(p.description)}</span>
+      <span>${baht(p.price)}</span>
+      <button data-add="${p.id}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'สินค้าหมด' : 'ใส่ตะกร้า'}</button>
+    </div>`).join('') + '</div>' : '<p>ยังไม่มีสินค้า</p>';
+}
+
+function showCart() {
+  const lines = products.filter((p) => cart[p.id]);
+  if (!lines.length) { $('#view').innerHTML = '<p>ตะกร้าว่าง</p>'; return; }
+  const sum = lines.reduce((a, p) => a + p.price * cart[p.id], 0);
+  const fee = Number(settings.shipping_fee || 0);
+  $('#view').innerHTML = `<div class="card">${lines.map((p) => `
+    <div class="row"><span>${esc(p.name)} × ${cart[p.id]}</span>
+      <span>${baht(p.price * cart[p.id])}
+        <button class="alt" data-dec="${p.id}">−</button>
+        <button class="alt" data-add="${p.id}">+</button></span></div>`).join('')}
+    <div class="row"><span>ค่าส่ง</span><span>${baht(fee)}</span></div>
+    <div class="row"><b>รวม</b><b>${baht(sum + fee)}</b></div></div>
+    ${user ? `<form class="card" id="checkout">
+      <label>ชื่อผู้รับ<input name="n" required></label>
+      <label>เบอร์โทร<input name="p" type="tel" required></label>
+      <label>ที่อยู่จัดส่ง<textarea name="a" rows="3" required></textarea></label>
+      <button>ยืนยันสั่งซื้อ</button></form>`
+    : '<button class="line" data-login>เข้าสู่ระบบด้วย LINE เพื่อสั่งซื้อ</button>'}`;
+}
+
+async function showOrders() {
+  if (!user) { $('#view').innerHTML = '<button class="line" data-login>เข้าสู่ระบบด้วย LINE</button>'; return; }
+  const orders = check(await db.from('orders').select('*, order_items(*)').eq('user_id', user.id).order('id', { ascending: false }));
+  $('#view').innerHTML = orders.length ? orders.map((o) => `
+    <div class="card">
+      <div class="row"><b>ออเดอร์ #${o.id}</b><span>${STATUS[o.status]}</span></div>
+      ${o.order_items.map((i) => `<div>${esc(i.product_name)} × ${i.quantity}</div>`).join('')}
+      <div class="row"><span>ยอดรวม (รวมค่าส่ง)</span><b>${baht(o.total)}</b></div>
+      ${o.tracking_number ? `<div>เลขพัสดุ: ${esc(o.tracking_number)}</div>` : ''}
+      ${['pending_payment', 'verifying'].includes(o.status) ? `
+        <p>โอนพร้อมเพย์: <b>${esc(settings.promptpay_id || 'ร้านยังไม่ได้ตั้งค่า กรุณาติดต่อร้าน')}</b></p>
+        <label>แนบสลิป (JPG, PNG ไม่เกิน 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" data-slip="${o.id}"></label>` : ''}
+    </div>`).join('') : '<p>ยังไม่มีออเดอร์</p>';
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  const { add, dec } = t.dataset;
+  if (add) {
+    const p = products.find((x) => x.id == add);
+    cart[add] = Math.min((cart[add] || 0) + 1, p.stock);
+    saveCart();
+    if (t.textContent === '+') showCart();
+  }
+  if (dec) { if (--cart[dec] < 1) delete cart[dec]; saveCart(); showCart(); }
+  if ('login' in t.dataset) login();
+});
+
+document.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, button = f.querySelector('button');
+  button.disabled = true;
+  const { error } = await db.rpc('place_order', {
+    items: Object.entries(cart).map(([id, q]) => ({ product_id: Number(id), quantity: q })),
+    recipient_name: f.n.value, phone: f.p.value, address: f.a.value,
+  });
+  if (error) { button.disabled = false; alert('สั่งซื้อไม่สำเร็จ: ' + error.message); return; }
+  cart = {}; saveCart(); showOrders();
+});
+
+document.addEventListener('change', async (e) => {
+  const id = e.target.dataset.slip, file = e.target.files?.[0];
+  if (!id || !file) return;
+  const path = `${user.id}/${id}-${Date.now()}.${file.type.split('/')[1]}`;
+  check(await db.storage.from('slips').upload(path, file));
+  check(await db.rpc('submit_payment_slip', { order_id: Number(id), slip_path: path }));
+  alert('ส่งสลิปแล้ว');
+  showOrders();
+});
+
+$('#bShop').onclick = showShop;
+$('#bCart').onclick = showCart;
+$('#bOrders').onclick = showOrders;
+
+(async () => {
+  user = (await db.auth.getSession()).data.session?.user ?? null;
+  settings = check(await db.from('shop_settings').select('*').single());
+  if (user) {
+    const isAdmin = (await db.rpc('am_i_admin')).data;
+    $('#auth').innerHTML = (isAdmin ? '<a class="btn" href="admin.html">หลังร้าน</a> ' : '') + '<button onclick="logout()">ออกจากระบบ</button>';
+  } else $('#auth').innerHTML = '<button class="line" data-login>เข้าสู่ระบบ LINE</button>';
+  await showShop();
+})();
+</script>
+</body>
+</html>
