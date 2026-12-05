@@ -1,0 +1,126 @@
+
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ตลาดดี | ช้อปง่าย ได้ของดี</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5f5;font-family:Arial,sans-serif;color:#333;padding-bottom:70px}
+header{background:#ee4d2d;color:white;padding:15px;position:sticky;top:0;z-index:5}
+.top{display:flex;align-items:center;justify-content:space-between}
+.logo{font-size:25px;font-weight:bold}
+.login{background:white;color:#ee4d2d;border:0;border-radius:20px;padding:9px 13px;font-weight:bold}
+.search{width:100%;padding:12px;border:0;border-radius:6px;margin-top:12px;font-size:15px}
+.banner{background:linear-gradient(120deg,#ff784e,#ee4d2d);color:white;margin:12px;padding:25px 18px;border-radius:10px}
+.banner h2{margin:0 0 8px}
+.categories{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;background:white;margin:12px;padding:15px 8px;border-radius:9px;text-align:center}
+.cat{font-size:13px;cursor:pointer}
+.cat span{font-size:27px;display:block;margin-bottom:5px}
+.section{margin:12px;background:white;padding:12px;border-radius:9px}
+.section h3{margin:0 0 12px;color:#ee4d2d}
+.products{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.product{border:1px solid #eee;border-radius:8px;overflow:hidden;background:white}
+.product img{width:100%;aspect-ratio:1/1;object-fit:cover;background:#eee}
+.info{padding:10px}
+.name{font-size:14px;min-height:36px}
+.price{color:#ee4d2d;font-size:19px;font-weight:bold;margin:8px 0}
+.add{width:100%;border:0;background:#ee4d2d;color:white;padding:9px;border-radius:5px}
+.bottom{position:fixed;bottom:0;left:0;right:0;background:white;border-top:1px solid #ddd;display:flex;justify-content:space-around;padding:10px 3px;z-index:10}
+.bottom a{text-decoration:none;color:#555;text-align:center;font-size:12px}
+.bottom b{display:block;font-size:20px;margin-bottom:3px}
+footer{text-align:center;padding:20px;color:#888;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="logo">🛍️ ตลาดดี</div>
+    <button class="login" onclick="alert('เราจะเชื่อม LINE Login ในขั้นตอนถัดไป')">เข้าสู่ระบบ</button>
+  </div>
+  <input class="search" id="search" placeholder="🔍 ค้นหาสินค้าที่ต้องการ..." oninput="render()">
+</header>
+<div class="banner">
+  <h2>ยินดีต้อนรับสู่ตลาดดี</h2>
+  <div>ช้อปง่าย ได้ของดี ราคาถูก</div>
+  <p>สินค้าคุณภาพ พร้อมบริการด้วยใจ ❤️</p>
+</div>
+<div class="categories">
+  <div class="cat" onclick="filter('ทั้งหมด')"><span>🛍️</span>ทั้งหมด</div>
+  <div class="cat" onclick="filter('แฟชั่น')"><span>👕</span>แฟชั่น</div>
+  <div class="cat" onclick="filter('อิเล็กทรอนิกส์')"><span>📱</span>ไอที</div>
+  <div class="cat" onclick="filter('ของใช้')"><span>🏠</span>ของใช้</div>
+</div>
+<div class="section">
+  <h3 id="heading">🔥 สินค้าแนะนำ</h3>
+  <div class="products" id="products">กำลังโหลดสินค้า...</div>
+</div>
+<footer>ตลาดดี © 2026<br>ขอบคุณที่เลือกช้อปกับเรา</footer>
+<nav class="bottom">
+  <a href="#"><b>🏠</b>หน้าแรก</a>
+  <a href="#products"><b>🔎</b>สินค้า</a>
+  <a href="#" onclick="alert('ระบบตะกร้าจะทำในขั้นตอนถัดไป')"><b>🛒</b>ตะกร้า</a>
+  <a href="#" onclick="alert('ระบบคำสั่งซื้อจะทำในขั้นตอนถัดไป')"><b>📦</b>คำสั่งซื้อ</a>
+  <a href="#" onclick="alert('ระบบบัญชีจะเชื่อมกับ LINE Login')"><b>👤</b>บัญชี</a>
+</nav>
+<script>
+const SUPABASE_URL = 'https://fwslfubqtyezsukkfraw.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_zUdk0L6dU4Z40MjldO-9Lg_KN9XhuLj';
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let items = [];
+let selected = 'ทั้งหมด';
+
+function filter(cat) {
+  selected = cat;
+  document.getElementById('heading').textContent =
+    cat === 'ทั้งหมด' ? '🔥 สินค้าแนะนำ' : 'สินค้า: ' + cat;
+  render();
+}
+
+function render() {
+  const q = document.getElementById('search').value.toLowerCase();
+  const list = items.filter(p =>
+    (selected === 'ทั้งหมด' || p.category === selected) &&
+    p.name.toLowerCase().includes(q)
+  );
+
+  document.getElementById('products').innerHTML = list.map(p => `
+    <div class="product">
+      <img src="${p.image_url || 'https://placehold.co/500x500?text=Talad+Dee'}"
+           alt="${p.name}" loading="lazy">
+      <div class="info">
+        <div class="name">${p.name}</div>
+        <div class="price">฿${Number(p.price).toLocaleString('th-TH')}</div>
+        <button class="add" onclick="alert('ระบบสั่งซื้อจะเชื่อมต่อในขั้นตอนถัดไป')">ดูสินค้า</button>
+      </div>
+    </div>
+  `).join('') || '<p>ยังไม่มีสินค้าในหมวดนี้</p>';
+}
+
+async function loadProducts() {
+  const box = document.getElementById('products');
+
+  const { data, error } = await db
+    .from('products')
+    .select('id,name,description,price,image_url,category,stock,is_active')
+    .eq('is_active', true)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error(error);
+    box.textContent = 'โหลดสินค้าไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ Supabase';
+    return;
+  }
+
+  items = data || [];
+  render();
+}
+
+loadProducts();
+</script>
+</body>
+</html>
