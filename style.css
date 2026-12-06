@@ -101,3 +101,19 @@ dialog #toasts{bottom:16px}
 img.pic{font-size:.85rem}
 .navbar summary:has(.avatar){padding:3px}
 .navbar summary .avatar{width:34px;height:34px}
+/* v3: logo, ที่อยู่, คูปอง, บัตรสะสม, ข้อความต้อนรับ */
+img.logo{width:30px;height:30px;border-radius:8px;object-fit:cover;vertical-align:middle}
+.caticon{width:44px;height:44px;border-radius:12px;object-fit:cover}
+.welcome{margin-bottom:4px}
+.slide.wslide{min-height:90px;align-items:center;text-align:center;font-size:1.2rem;font-weight:700;text-shadow:none;justify-content:center;background-size:cover;background-position:center}
+label.addr{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin:6px 0;cursor:pointer}
+label.addr input{width:auto;margin:4px 0 0}
+.coupon{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-style:dashed;border-color:var(--brand)}
+.stamps{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}
+.stamps span{aspect-ratio:1;border-radius:50%;border:2px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--muted);font-weight:700}
+.stamps span.on{background:var(--brand);border:2px solid var(--brand);color:#fff;font-size:1.3rem}
+/* admin v3 */
+.mini{padding:3px 9px;font-size:.85rem}
+.colorbox{display:flex;gap:6px;align-items:center}.colorbox input[type=color]{width:46px;padding:2px;height:36px;margin:0}
+.preview{padding:12px;border-radius:12px;text-align:center;font-weight:700;margin:6px 0}
+tr.off{opacity:.5}
