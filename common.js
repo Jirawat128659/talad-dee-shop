@@ -5,12 +5,30 @@ const db = supabase.createClient(
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const baht = (n) => '฿' + Number(n).toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const fmtDate = (d) => new Date(d).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
+const safeUrl = (u) => (/^https:\/\//i.test(u || '') ? u : '');
+const mapLink = (lat, lng) => `https://www.google.com/maps?q=${Number(lat)},${Number(lng)}`;
 const STATUS = { pending_payment: 'รอชำระเงิน', verifying: 'รอตรวจสลิป', paid: 'ชำระแล้ว', shipped: 'จัดส่งแล้ว', completed: 'สำเร็จ', cancelled: 'ยกเลิก' };
 const login = () => db.auth.signInWithOAuth({ provider: 'custom:line', options: { redirectTo: location.origin + location.pathname } });
 const logout = async () => { await db.auth.signOut(); location.reload(); };
+
+const MESSAGES = {
+  'not enough stock': 'สินค้าในสต็อกไม่พอ', 'product not available': 'มีสินค้าที่ปิดขายแล้ว กรุณารีเฟรชหน้า',
+  'invalid coupon': 'โค้ดส่วนลดใช้ไม่ได้', 'coupon unavailable': 'โค้ดส่วนลดถูกใช้หมดแล้ว',
+  'missing delivery details': 'กรุณากรอกชื่อ เบอร์โทร และที่อยู่ให้ครบ', 'invalid location': 'ตำแหน่งหมุดไม่ถูกต้อง',
+  'not signed in': 'กรุณาเข้าสู่ระบบก่อน', 'not allowed': 'ไม่มีสิทธิ์ทำรายการนี้',
+  'violates row-level security': 'ไม่มีสิทธิ์ทำรายการนี้', 'profiles_len': 'ข้อมูลยาวเกินกำหนด',
+};
+function friendly(m) {
+  for (const [k, v] of Object.entries(MESSAGES)) if (m.includes(k)) return v + (k === 'not enough stock' && m.includes(':') ? ': ' + m.split(':').pop().trim() : '');
+  return m;
+}
 function check({ data, error }) {
-  if (error) { toast('เกิดข้อผิดพลาด: ' + error.message, true); throw error; }
+  if (error) { toast(friendly(error.message), true); throw error; }
   return data;
+}
+function applyTheme(color) {
+  if (/^#[0-9a-f]{6}$/i.test(color || '')) document.documentElement.style.setProperty('--brand', color);
 }
 function toast(message, bad) {
   let box = $('#toasts');
@@ -20,7 +38,7 @@ function toast(message, bad) {
   t.className = 'toast' + (bad ? ' bad' : '');
   t.textContent = message;
   box.append(t);
-  setTimeout(() => t.remove(), 3000);
+  setTimeout(() => t.remove(), 3500);
 }
 function modal(html) {
   const d = $('#modal');
@@ -29,5 +47,46 @@ function modal(html) {
 }
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close]') || e.target.id === 'modal') $('#modal').close();
-  document.querySelectorAll('.dropdown[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+  document.querySelectorAll('.dropdown[open]').forEach((d) => { if (!d.contains(e.target) || e.target.closest('.dropdown>div button, .dropdown>div a')) d.open = false; });
 });
+
+// ----- แผนที่ปักหมุด (Leaflet + OpenStreetMap) -----
+function pickLocation(start, done) {
+  let pos = start && start.lat != null ? { lat: Number(start.lat), lng: Number(start.lng) } : null;
+  modal(`<h3>ปักหมุดที่อยู่จัดส่ง</h3><p class="muted">แตะบนแผนที่เพื่อวางหมุด หรือกดใช้ตำแหน่งปัจจุบัน</p>
+    <div id="map"></div>
+    <div class="row"><button type="button" class="alt" id="mapGps">📍 ใช้ตำแหน่งปัจจุบัน</button><button type="button" id="mapOk">ยืนยันตำแหน่ง</button></div>`);
+  let map, marker;
+  const icon = window.L ? L.divIcon({ html: '📍', className: 'pin', iconSize: [30, 30], iconAnchor: [15, 30] }) : null;
+  const put = (lat, lng, pan) => {
+    pos = { lat, lng };
+    if (!map) return;
+    if (marker) marker.setLatLng([lat, lng]); else marker = L.marker([lat, lng], { icon }).addTo(map);
+    if (pan) map.setView([lat, lng], 17);
+  };
+  if (window.L) {
+    $('#map').textContent = '';
+    map = L.map('map').setView(pos ? [pos.lat, pos.lng] : [13.7563, 100.5018], pos ? 17 : 11);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    map.on('click', (e) => put(e.latlng.lat, e.latlng.lng));
+    if (pos) put(pos.lat, pos.lng);
+    setTimeout(() => map.invalidateSize(), 150);
+    $('#modal').addEventListener('close', () => map.remove(), { once: true });
+  } else $('#map').textContent = 'โหลดแผนที่ไม่สำเร็จ ใช้ปุ่ม "ใช้ตำแหน่งปัจจุบัน" แทนได้';
+  $('#mapGps').onclick = () => {
+    if (!navigator.geolocation) return toast('เบราว์เซอร์นี้ไม่รองรับการอ่านตำแหน่ง', true);
+    navigator.geolocation.getCurrentPosition((p) => put(p.coords.latitude, p.coords.longitude, true),
+      () => toast('อ่านตำแหน่งไม่ได้ กรุณาอนุญาตการเข้าถึงตำแหน่ง หรือแตะบนแผนที่', true), { enableHighAccuracy: true });
+  };
+  $('#mapOk').onclick = () => {
+    if (!pos) return toast('กรุณาปักหมุดก่อน', true);
+    $('#modal').close();
+    done(pos);
+  };
+}
+async function reverseGeocode(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=th&lat=${lat}&lon=${lng}`);
+    return r.ok ? (await r.json()).display_name || '' : '';
+  } catch { return ''; }
+}
