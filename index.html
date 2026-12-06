@@ -32,11 +32,15 @@ let user = null, profile = null, role = null, settings = {};
 let products = [], categories = [], banners = [], orders = [];
 let cart = {}, coupon = { code: '', discount: 0, label: '' };
 let page = 'home', cat = null, sort = 'new', query = '', accTab = 'info', ordSort = { k: 'id', dir: -1 };
-let draft = { n: '', p: '', a: '', lat: null, lng: null };
+let draft = { n: '', p: '', a: '', lat: null, lng: null, pay: 'transfer' };
+let ordTab = 'pay';
+const ORD_TABS = { pay: ['ที่ต้องชำระ', ['pending_payment']], ship: ['กำลังจัดส่ง', ['shipping']], done: ['จัดส่งสำเร็จ', ['delivered']], hist: ['ประวัติสั่งซื้อ', ['completed', 'cancelled']] };
 const SORTS = { new: 'มาใหม่', low: 'ราคาต่ำ → สูง', high: 'ราคาสูง → ต่ำ' };
 const FAQ = [
   ['สั่งซื้ออย่างไร', 'เลือกสินค้าใส่ตะกร้า เข้าสู่ระบบด้วย LINE กรอกที่อยู่ (ปักหมุดได้) แล้วกดยืนยันสั่งซื้อ'],
-  ['ชำระเงินอย่างไร', 'โอนผ่านพร้อมเพย์ แล้วแนบสลิปที่หน้า "คำสั่งซื้อ"'],
+  ['ชำระเงินอย่างไร', 'เลือก "โอนเงิน" แล้วแนบสลิปที่หน้า "คำสั่งซื้อ" ร้านตรวจสลิปแล้วจะจัดส่งให้ หรือเลือก "เก็บเงินปลายทาง" จ่ายเมื่อได้รับสินค้า'],
+  ['ค่าจัดส่ง', 'ร้านอาจปรับค่าส่งตามพื้นที่ (บางพื้นที่ส่งฟรี) เราจะแจ้งยอดใหม่ทาง LINE ก่อนชำระเงิน'],
+  ['ได้รับสินค้าแล้วต้องทำอะไร', 'ที่หน้า "คำสั่งซื้อ" แท็บ "จัดส่งสำเร็จ" กด "ได้รับสินค้าแล้ว" ออเดอร์จะย้ายไปอยู่ในประวัติ'],
   ['ติดตามพัสดุได้ที่ไหน', 'ดูสถานะและเลขพัสดุที่หน้า "คำสั่งซื้อ" และเราจะแจ้งเตือนทาง LINE เมื่อสถานะเปลี่ยน'],
   ['ใช้โค้ดส่วนลดอย่างไร', 'กรอกโค้ดที่หน้าตะกร้าแล้วกด "ใช้โค้ด" (ต้องเข้าสู่ระบบก่อน)'],
 ];
@@ -76,7 +80,7 @@ async function loadMe() {
   await db.rpc('sync_my_profile');
   profile = check(await db.from('profiles').select('*').eq('id', user.id).single());
   role = (await db.rpc('my_role')).data;
-  draft = { n: profile.display_name || '', p: profile.phone || '', a: profile.address || '', lat: profile.lat, lng: profile.lng };
+  draft = { ...draft, n: profile.display_name || '', p: profile.phone || '', a: profile.address || '', lat: profile.lat, lng: profile.lng };
 }
 async function loadOrders() {
   orders = user ? check(await db.from('orders').select('*, order_items(*)').eq('user_id', user.id).order('id', { ascending: false })) : [];
@@ -153,9 +157,13 @@ const pages = {
       <div class="row"><span>ราคาสินค้า</span><span>${baht(sub)}</span></div>
       ${coupon.discount ? `<div class="row"><span>ส่วนลด (${esc(coupon.label)})</span><span>−${baht(coupon.discount)}</span></div>` : ''}
       <div class="row"><span>ค่าส่ง</span><span>${baht(fee)}</span></div>
-      <div class="row"><b>รวม</b><b class="price">${baht(total)}</b></div></div>
+      <div class="row"><b>รวม</b><b class="price">${baht(total)}</b></div>
+      <p class="muted">ร้านอาจปรับค่าส่งตามพื้นที่ (บางพื้นที่ส่งฟรี) และจะแจ้งยอดใหม่ทาง LINE</p></div>
       ${user ? `<form class="card" id="checkout"><h3>ที่อยู่จัดส่ง</h3>${addressFields()}
-        <label class="switch"><input type="checkbox" name="save" checked> บันทึกเป็นข้อมูลของฉัน</label>
+        <h3>วิธีชำระเงิน</h3>
+        <label class="switch"><input type="radio" name="pay" value="transfer" ${draft.pay === 'cod' ? '' : 'checked'}> ${PAYMENT.transfer}</label><br>
+        ${settings.cod_enabled ? `<label class="switch"><input type="radio" name="pay" value="cod" ${draft.pay === 'cod' ? 'checked' : ''}> ${PAYMENT.cod}</label>` : ''}
+        <br><label class="switch"><input type="checkbox" name="save" checked> บันทึกเป็นข้อมูลของฉัน</label>
         <p><button>ยืนยันสั่งซื้อ · ${baht(total)}</button></p></form>`
       : '<p class="center"><button class="line" data-act="login">เข้าสู่ระบบด้วย LINE เพื่อสั่งซื้อ</button></p>'}`;
   },
@@ -163,11 +171,17 @@ const pages = {
     if (!user) { $('#view').innerHTML = '<p class="center"><button class="line" data-act="login">เข้าสู่ระบบด้วย LINE</button></p>'; return; }
     await loadOrders();
     const val = { id: (o) => o.id, created_at: (o) => o.created_at, total: (o) => Number(o.total), status: (o) => STATUS[o.status] };
-    const list = [...orders].sort((a, b) => ordSort.dir * (val[ordSort.k](a) > val[ordSort.k](b) ? 1 : -1));
+    const inTab = (k) => orders.filter((o) => ORD_TABS[k][1].includes(o.status));
+    const list = inTab(ordTab).sort((a, b) => ordSort.dir * (val[ordSort.k](a) > val[ordSort.k](b) ? 1 : -1));
     const th = (k, h) => `<th><button data-act="osort" data-id="${k}">${h}${ordSort.k === k ? (ordSort.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`;
-    $('#view').innerHTML = list.length ? `<div class="table"><table><thead><tr>${th('id', 'เลขที่')}${th('created_at', 'วันที่')}${th('total', 'ยอดรวม')}${th('status', 'สถานะ')}</tr></thead><tbody>
-      ${list.map((o) => `<tr data-act="order" data-id="${o.id}"><td>#${o.id}</td><td>${fmtDate(o.created_at)}</td><td>${baht(o.total)}</td><td><span class="pill">${STATUS[o.status]}</span></td></tr>`).join('')}</tbody></table></div>
-      <p class="muted center">แตะที่รายการเพื่อดูรายละเอียดและแนบสลิป</p>` : '<p class="center">ยังไม่มีคำสั่งซื้อ</p>';
+    const note = { pay: 'โอนเงินแล้วแนบสลิปที่รายการ ร้านตรวจสลิปแล้วจะเริ่มจัดส่ง', ship: 'ร้านกำลังจัดส่งสินค้าให้คุณ', done: 'ได้รับสินค้าแล้ว? กดเปิดรายการแล้วกด "ได้รับสินค้าแล้ว"', hist: '' }[ordTab];
+    $('#view').innerHTML = `<nav class="tabs" role="tablist">${Object.entries(ORD_TABS).map(([k, [name]]) => {
+        const n = inTab(k).length;
+        return `<button role="tab" data-act="otab" data-id="${k}" aria-selected="${k === ordTab}">${name}${n && k !== 'hist' ? ` <span class="badge">${n}</span>` : ''}</button>`; }).join('')}</nav>
+      ${note ? `<p class="muted">${note}</p>` : ''}
+      ${list.length ? `<div class="table"><table><thead><tr>${th('id', 'เลขที่')}${th('created_at', 'วันที่')}${th('total', 'ยอดรวม')}${th('status', 'สถานะ')}</tr></thead><tbody>
+      ${list.map((o) => `<tr data-act="order" data-id="${o.id}"><td>#${o.id}</td><td>${fmtDate(o.created_at)}</td><td>${baht(o.total)}</td><td><span class="pill">${STATUS[o.status]}</span>${o.payment_method === 'cod' ? ' <span class="muted">COD</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="center muted">ไม่มีรายการในหมวดนี้</p>'}`;
   },
   async account() {
     if (!user) { $('#view').innerHTML = '<p class="center">เข้าสู่ระบบด้วย LINE เพื่อดูข้อมูลสมาชิก</p><p class="center"><button class="line" data-act="login">เข้าสู่ระบบด้วย LINE</button></p>'; return; }
@@ -211,16 +225,20 @@ function showProduct(id) {
 }
 function showOrder(id) {
   const o = orders.find((x) => x.id == id); if (!o) return;
-  modal(`<h3>ออเดอร์ #${o.id} <span class="pill">${STATUS[o.status]}</span></h3><div class="muted">${fmtDate(o.created_at)}</div>
+  const pay = o.status === 'pending_payment' && o.payment_method === 'transfer';
+  modal(`<h3>ออเดอร์ #${o.id} <span class="pill">${STATUS[o.status]}</span></h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
     <details class="acc" open><summary>รายการสินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${baht(i.unit_price * i.quantity)}</span></div>`).join('')}
       ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}
-      <div class="row"><span>ค่าส่ง</span><span>${baht(o.shipping_fee)}</span></div><div class="row"><b>รวม</b><b class="price">${baht(o.total)}</b></div></details>
+      <div class="row"><span>ค่าส่ง</span><span>${Number(o.shipping_fee) ? baht(o.shipping_fee) : 'ส่งฟรี'}</span></div><div class="row"><b>รวม</b><b class="price">${baht(o.total)}</b></div>
+      ${o.payment_method === 'cod' && o.status !== 'cancelled' ? `<p class="muted">ชำระ ${baht(o.total)} กับพนักงานส่งของเมื่อรับสินค้า</p>` : ''}</details>
     <details class="acc"><summary>ที่อยู่จัดส่ง</summary>${esc(o.recipient_name)} · ${esc(o.phone)}<br>${esc(o.address)}
       ${o.lat != null ? `<br><a href="${esc(mapLink(o.lat, o.lng))}" target="_blank" rel="noopener">📍 ดูหมุดบนแผนที่</a>` : ''}
       ${o.tracking_number ? `<br>เลขพัสดุ: <b>${esc(o.tracking_number)}</b>` : ''}</details>
-    ${['pending_payment', 'verifying'].includes(o.status) ? `<details class="acc" open><summary>ชำระเงิน</summary>
-      <p>โอนพร้อมเพย์: <b>${esc(settings.promptpay_id || 'ร้านยังไม่ได้ตั้งค่า กรุณาติดต่อร้าน')}</b></p>
-      <label>แนบสลิป (JPG, PNG ไม่เกิน 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" data-slip="${o.id}"></label></details>` : ''}`);
+    ${pay ? `<details class="acc" open><summary>ชำระเงิน</summary>
+      <p>โอนพร้อมเพย์: <b>${esc(settings.promptpay_id || 'ร้านยังไม่ได้ตั้งค่า กรุณาติดต่อร้าน')}</b> ยอด <b>${baht(o.total)}</b></p>
+      ${o.slip_path ? '<p>✅ แนบสลิปแล้ว รอร้านตรวจสอบ (แนบใหม่ได้)</p>' : ''}
+      <label>แนบสลิป (JPG, PNG ไม่เกิน 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" data-slip="${o.id}"></label></details>` : ''}
+    ${o.status === 'delivered' ? `<p><button data-act="received" data-id="${o.id}">✅ ได้รับสินค้าแล้ว</button></p>` : ''}`);
 }
 
 // ---------- ตัวจัดการเหตุการณ์ ----------
@@ -239,6 +257,12 @@ document.addEventListener('click', async (e) => {
   else if (act === 'acctab') { accTab = id; side(false); go('account'); }
   else if (act === 'osort') { ordSort = { k: id, dir: ordSort.k === id ? -ordSort.dir : 1 }; render(); }
   else if (act === 'order') showOrder(id);
+  else if (act === 'otab') { ordTab = id; render(); }
+  else if (act === 'received') {
+    const { error } = await db.rpc('confirm_received', { p_order: Number(id) });
+    if (error) return toast(friendly(error.message), true);
+    $('#modal').close(); ordTab = 'hist'; toast('ขอบคุณครับ ออเดอร์สำเร็จแล้ว'); render();
+  }
   else if (act === 'coupon') { coupon.code = $('#couponIn').value.trim().toUpperCase(); render(); }
   else if (act === 'add' || act === 'inc') {
     const p = products.find((x) => x.id == id);
@@ -257,6 +281,7 @@ document.addEventListener('click', async (e) => {
     });
   }
 });
+document.addEventListener('change', (e) => { if (e.target.name === 'pay') draft.pay = e.target.value; });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'search') { query = e.target.value; if (page === 'products') render(); else go('products'); return; }
   if (e.target.form && ['checkout', 'profile'].includes(e.target.form.id) && e.target.name in { n: 1, p: 1, a: 1 }) draft[e.target.name] = e.target.value;
@@ -275,10 +300,12 @@ document.addEventListener('submit', async (e) => {
   const { error } = await db.rpc('place_order', {
     items: Object.entries(cart).map(([id, q]) => ({ product_id: Number(id), quantity: q })),
     recipient_name: draft.n, phone: draft.p, address: draft.a, lat: draft.lat, lng: draft.lng, coupon_code: coupon.code || null,
+    payment_method: settings.cod_enabled ? draft.pay : 'transfer',
   });
   if (error) { button.disabled = false; toast(friendly(error.message), true); return; }
   if (f.save.checked) await db.from('profiles').update({ display_name: draft.n, phone: draft.p, address: draft.a, lat: draft.lat, lng: draft.lng }).eq('id', user.id);
   cart = {}; coupon = { code: '', discount: 0, label: '' }; saveCart(); toast('สั่งซื้อสำเร็จ');
+  ordTab = draft.pay === 'cod' && settings.cod_enabled ? 'ship' : 'pay';
   await loadShop(); go('orders');
 });
 document.addEventListener('change', async (e) => {
