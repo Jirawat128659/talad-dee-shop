@@ -8,7 +8,8 @@ const baht = (n) => '฿' + Number(n).toLocaleString('th-TH', { minimumFractionD
 const fmtDate = (d) => new Date(d).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
 const safeUrl = (u) => (/^https:\/\//i.test(u || '') ? u : '');
 const mapLink = (lat, lng) => `https://www.google.com/maps?q=${Number(lat)},${Number(lng)}`;
-const STATUS = { pending_payment: 'รอชำระเงิน', verifying: 'รอตรวจสลิป', paid: 'ชำระแล้ว', shipped: 'จัดส่งแล้ว', completed: 'สำเร็จ', cancelled: 'ยกเลิก' };
+const STATUS = { pending_payment: 'รอชำระเงิน', shipping: 'กำลังจัดส่ง', delivered: 'จัดส่งสำเร็จ', completed: 'สำเร็จ', cancelled: 'ยกเลิก' };
+const PAYMENT = { transfer: 'โอนเงิน/พร้อมเพย์', cod: 'เก็บเงินปลายทาง (COD)' };
 const login = () => db.auth.signInWithOAuth({ provider: 'custom:line', options: { redirectTo: location.origin + location.pathname } });
 const logout = async () => { await db.auth.signOut(); location.reload(); };
 
@@ -17,7 +18,7 @@ const MESSAGES = {
   'invalid coupon': 'โค้ดส่วนลดใช้ไม่ได้', 'coupon unavailable': 'โค้ดส่วนลดถูกใช้หมดแล้ว',
   'missing delivery details': 'กรุณากรอกชื่อ เบอร์โทร และที่อยู่ให้ครบ', 'invalid location': 'ตำแหน่งหมุดไม่ถูกต้อง',
   'not signed in': 'กรุณาเข้าสู่ระบบก่อน', 'not allowed': 'ไม่มีสิทธิ์ทำรายการนี้',
-  'violates row-level security': 'ไม่มีสิทธิ์ทำรายการนี้', 'profiles_len': 'ข้อมูลยาวเกินกำหนด',
+  'violates row-level security': 'ไม่มีสิทธิ์ทำรายการนี้', 'cod disabled': 'ร้านปิดรับเก็บเงินปลายทางชั่วคราว', 'shipping fee locked': 'แก้ค่าส่งไม่ได้แล้ว เพราะออเดอร์นี้ชำระหรือส่งไปแล้ว', 'invalid fee': 'ค่าส่งไม่ถูกต้อง', 'order not found': 'ไม่พบออเดอร์หรือสถานะเปลี่ยนไปแล้ว', 'profiles_len': 'ข้อมูลยาวเกินกำหนด',
 };
 function friendly(m) {
   for (const [k, v] of Object.entries(MESSAGES)) if (m.includes(k)) return v + (k === 'not enough stock' && m.includes(':') ? ': ' + m.split(':').pop().trim() : '');
