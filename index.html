@@ -45,7 +45,11 @@ const FAQ = [
   ['คะแนนและบัตรสะสม', 'คะแนนและแสตมป์จะได้เมื่อออเดอร์สำเร็จ นำไปใช้เป็นส่วนลดหรือแลกของฟรีได้ที่หน้าตะกร้า'],
   ['ใช้โค้ดส่วนลดอย่างไร', 'กรอกโค้ดที่หน้าตะกร้าแล้วกด "ใช้โค้ด" (ต้องเข้าสู่ระบบก่อน)'],
 ];
-try { cart = JSON.parse(localStorage.getItem('cart')) || {}; } catch {}
+try {
+  const raw = JSON.parse(localStorage.getItem('cart'));
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) for (const [k, v] of Object.entries(raw)) { const n = Math.floor(Number(v)); if (/^\d+$/.test(k) && n >= 1) cart[k] = n; }
+} catch {}
+const cartItems = () => Object.entries(cart).map(([id, q]) => ({ product_id: Number(id), quantity: Math.floor(Number(q)) })).filter((x) => x.product_id > 0 && x.quantity >= 1);
 
 const saveCart = () => {
   try { localStorage.setItem('cart', JSON.stringify(cart)); } catch {}
@@ -187,7 +191,7 @@ const pages = {
     let q = null;
     if (user) {
       await loadLoyalty();
-      const items = lines.map((p) => ({ product_id: p.id, quantity: cart[p.id] }));
+      const items = cartItems().filter((x) => products.some((p) => p.id === x.product_id));
       q = (await db.rpc('quote_order', { p_items: items, p_code: coupon.code || null, p_points: Number(usePoints) || 0 })).data;
       if (q?.invalid) { toast('โค้ดนี้ใช้ไม่ได้', true); coupon.code = ''; q = (await db.rpc('quote_order', { p_items: items, p_code: null, p_points: Number(usePoints) || 0 })).data; }
     }
@@ -444,7 +448,7 @@ document.addEventListener('submit', async (e) => {
     return toast('บันทึกข้อมูลแล้ว');
   }
   const { error } = await db.rpc('place_order', {
-    items: Object.entries(cart).map(([id, q]) => ({ product_id: Number(id), quantity: q })),
+    items: cartItems(),
     p_address: addrId, coupon_code: coupon.code || null, payment_method: settings.cod_enabled ? pay : 'transfer',
     use_points: Number(usePoints) || 0, redeem_program: redeem,
   });
