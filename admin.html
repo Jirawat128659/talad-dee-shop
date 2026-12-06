@@ -3,22 +3,24 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>หลังร้าน</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="navbar">
   <h1>⚙️ หลังร้าน <span class="pill" id="roleTag"></span></h1>
-  <a class="btn" href="index.html">หน้าร้าน</a>
+  <button class="ghost" data-act="sound" id="soundBtn" aria-label="เสียงแจ้งเตือน">🔔</button><a class="btn" href="index.html">หน้าร้าน</a>
 </header>
 <main id="main"><nav class="tabs" id="tabs" role="tablist"></nav><div id="view">กำลังโหลด...</div></main>
 <dialog id="modal"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="common.js"></script>
 <script>
-const TABS = { report: '📊 รายงาน', orders: 'ออเดอร์', products: 'สินค้า', categories: 'หมวดหมู่', customers: 'ลูกค้า', promos: 'โปรโมชั่น', store: 'ตั้งค่าหน้าร้าน', line: 'LINE', system: 'ระบบ' };
-const OWNER_ONLY = ['report', 'promos', 'store', 'line', 'system'];
+const TABS = { report: '📊 รายงาน', orders: 'ออเดอร์', products: 'สินค้า', categories: 'หมวดหมู่', customers: 'ลูกค้า', promos: 'โปรโมชั่น', loyalty: 'คะแนน/บัตรสะสม', store: 'ตั้งค่าหน้าร้าน', alerts: '🔔 แจ้งเตือน', line: 'LINE', system: 'ระบบ' };
+const OWNER_ONLY = ['report', 'promos', 'loyalty', 'store', 'line', 'system'];
 let role = null, view = 'orders', ready = false;
-let D = { orders: [], products: [], categories: [], customers: [], coupons: [], banners: [], settings: {} };
+let D = { orders: [], products: [], categories: [], customers: [], coupons: [], banners: [], welcomes: [], settings: {}, tiers: [], bundleItems: [], programs: [], rules: [] };
 let ui = { q: '', key: 'id', dir: -1, status: '' };
 let ordHist = false;
 const ACTIVE = ['pending_payment', 'shipping'];
@@ -29,6 +31,18 @@ const fromLocal = (v) => (v ? new Date(v).toISOString() : null);
 const num = (v) => (v === '' || v == null ? null : Number(v));
 const thumb = (url, fallback = '🛍️') => safeUrl(url) ? `<img class="avatar" src="${esc(safeUrl(url))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="avatar">${fallback}</span>`;
 const q = async (p) => check(await p);
+const col = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
+// ปุ่มเลื่อนขึ้น/ลง: สลับตำแหน่งกับรายการข้างเคียง แล้วบันทึกลำดับทั้งหมด
+const arrows = (table, i, n, id) => `<span class="nowrap"><button class="alt mini" data-act="move" data-t="${table}" data-id="${id}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="เลื่อนขึ้น">▲</button> <button class="alt mini" data-act="move" data-t="${table}" data-id="${id}" data-d="1" ${i === n - 1 ? 'disabled' : ''} aria-label="เลื่อนลง">▼</button></span>`;
+const LISTS = () => ({ products: D.products, categories: D.categories, banners: D.banners, welcome_messages: D.welcomes });
+const REFRESH = { products: () => views.products(), categories: () => views.categories(), banners: () => views.store(), welcome_messages: () => views.store() };
+async function move(table, id, d) {
+  const ids = LISTS()[table].map((x) => x.id), i = ids.indexOf(Number(id)), j = i + Number(d);
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  check(await db.rpc('reorder_items', { p_table: table, p_ids: ids }));
+  REFRESH[table]();
+}
 
 function setView(name) {
   view = name; ui = { q: '', key: 'id', dir: -1, status: '' };
@@ -68,7 +82,7 @@ const views = {
   async orders() {
     D.orders = await q(db.from('orders').select('*, order_items(*)').order('id', { ascending: false }).limit(300));
     const isActive = (o) => ACTIVE.includes(o.status);
-    const rows = D.orders.filter((o) => isActive(o) !== ordHist);
+    const rows = D.orders.filter((o) => isActive(o) !== ordHist && !(ordHist && o.cleared_at));
     const nActive = D.orders.filter(isActive).length;
     const statuses = ordHist ? ['delivered', 'completed', 'cancelled'] : ACTIVE;
     T = { rows, match: (o, s, u) => (!u.status || o.status === u.status) && `${o.id} ${o.recipient_name} ${o.phone}`.toLowerCase().includes(s), cols: [
@@ -81,28 +95,36 @@ const views = {
       { h: '', f: (o) => `<button class="alt" data-act="order" data-id="${o.id}">เปิด</button>` }] };
     tableShell(`<select id="status" aria-label="สถานะ"><option value="">ทุกสถานะ</option>${statuses.map((k) => `<option value="${k}">${STATUS[k]}</option>`).join('')}</select>`,
       `<nav class="tabs" role="tablist"><button role="tab" data-act="ohist" data-id="" aria-selected="${!ordHist}">ออเดอร์ที่ต้องดำเนินการ <span class="badge">${nActive}</span></button>
-       <button role="tab" data-act="ohist" data-id="1" aria-selected="${ordHist}">ประวัติ</button></nav>`);
+       <button role="tab" data-act="ohist" data-id="1" aria-selected="${ordHist}">ประวัติ</button></nav>${ordHist ? '<p class="row"><span class="muted">ล้างประวัติ = ซ่อนออเดอร์ที่จบแล้วออกจากรายการนี้ (ยอดขายและรายงานยังอยู่ครบ)</span><button class="danger" data-act="clearhist">🧹 ล้างประวัติ</button></p>' : ''}`);
   },
   // ---------- 1. สินค้า ----------
   async products() {
-    [D.products, D.categories] = await Promise.all([q(db.from('products').select('*').order('id', { ascending: false })), q(db.from('categories').select('*').order('name'))]);
+    [D.products, D.categories, D.tiers, D.bundleItems] = await Promise.all([q(db.from('products').select('*').order('sort_order').order('id')), q(db.from('categories').select('*').order('sort_order').order('name')),
+      q(db.from('product_tiers').select('*')), q(db.from('bundle_items').select('*'))]);
     const cn = (id) => D.categories.find((c) => c.id === id)?.name || '-';
+    const canMove = () => ui.key === 'sort' && ui.dir === 1 && !ui.q;
     T = { rows: D.products, match: (p, s) => p.name.toLowerCase().includes(s), cols: [
-      { h: '', f: (p) => thumb(p.image_url) },
-      { k: 'name', h: 'สินค้า', v: (p) => p.name, f: (p) => esc(p.name) },
+      { k: 'sort', h: 'ลำดับ', v: (p) => p.sort_order, f: (p) => (canMove() ? arrows('products', D.products.indexOf(p), D.products.length, p.id) : D.products.indexOf(p) + 1) },
+      { h: '', f: (p) => thumb(p.image_url, p.kind === 'bundle' ? '🎁' : '🛍️') },
+      { k: 'name', h: 'สินค้า', v: (p) => p.name, f: (p) => esc(p.name) + (p.kind === 'bundle' ? ' <span class="pill">ชุด</span>' : '') + (D.tiers.some((t) => t.product_id === p.id) ? ' <span class="pill">ราคาขั้นบันได</span>' : '') },
       { k: 'cat', h: 'หมวด', v: (p) => cn(p.category_id), f: (p) => esc(cn(p.category_id)) },
       { k: 'price', h: 'ราคา', v: (p) => Number(p.price), f: (p) => baht(p.price) },
-      { k: 'stock', h: 'สต็อก', v: (p) => p.stock, f: (p) => `<input type="number" min="0" step="1" value="${p.stock}" data-stock="${p.id}" aria-label="สต็อก">` },
+      { k: 'stock', h: 'สต็อก', v: (p) => p.stock, f: (p) => (p.kind === 'bundle' ? `${p.stock} <span class="muted">(คำนวณ)</span>` : `<input type="number" min="0" step="1" value="${p.stock}" data-stock="${p.id}" aria-label="สต็อก">`) },
+      { h: 'แนะนำ', f: (p) => sw('data-feat', p.id, p.is_featured, 'สินค้าแนะนำ') },
       { h: 'แสดง', f: (p) => sw('data-active', p.id, p.is_active, 'แสดงในหน้าร้าน') },
-      { h: '', f: (p) => `<button class="alt" data-act="product" data-id="${p.id}">แก้ไข</button>` }] };
-    ui.key = 'name'; ui.dir = 1;
-    tableShell('<button data-act="product" data-id="">+ เพิ่มสินค้า</button>');
+      { h: '', f: (p) => `<button class="alt" data-act="${p.kind === 'bundle' ? 'bundle' : 'product'}" data-id="${p.id}">แก้ไข</button>` }] };
+    ui.key = 'sort'; ui.dir = 1;
+    tableShell('<button data-act="product" data-id="">+ เพิ่มสินค้า</button><button class="alt" data-act="bundle" data-id="">🎁 เพิ่มสินค้าชุด</button>',
+      '<p class="muted">เรียงตามลำดับที่หน้าร้านจะแสดง (ใช้ปุ่ม ▲▼ เลื่อนได้ เมื่อเรียงที่คอลัมน์ "ลำดับ" และไม่ได้ค้นหา) · เปิดสวิตช์ "แนะนำ" เพื่อให้ขึ้นหน้าแรก</p>');
   },
   async categories() {
     D.categories = await q(db.from('categories').select('*').order('sort_order').order('name'));
     $('#view').innerHTML = `<form class="card" data-form="category"><h3>เพิ่มหมวดหมู่</h3>
-      <div class="filters"><input name="icon" placeholder="ไอคอน (อีโมจิ) เช่น 👕" maxlength="4"><input name="n" placeholder="ชื่อหมวดหมู่" required maxlength="60"></div><button>เพิ่ม</button></form>
-      ${D.categories.map((c) => `<div class="card row"><span>${esc(c.icon || '🏷️')} ${esc(c.name)}</span><button class="danger" data-act="delcat" data-id="${c.id}">ลบ</button></div>`).join('')}`;
+      <div class="filters"><input name="icon" placeholder="ไอคอน (อีโมจิ) เช่น 👕" maxlength="4"><input name="n" placeholder="ชื่อหมวดหมู่" required maxlength="60"></div>
+      <label>รูปหมวดหมู่ (ไม่บังคับ ใช้แทนไอคอน)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label><button>เพิ่ม</button></form>
+      <p class="muted">ใช้ ▲▼ เพื่อเลือกว่าหมวดไหนอยู่ตรงไหนบนหน้าร้าน</p>
+      ${D.categories.map((c, i) => `<div class="card row">${arrows('categories', i, D.categories.length, c.id)}<span style="flex:1">${thumb(c.image_url, c.icon || '🏷️')} ${esc(c.name)}</span>
+        <button class="alt" data-act="editcat" data-id="${c.id}">แก้ไข</button><button class="danger" data-act="delcat" data-id="${c.id}">ลบ</button></div>`).join('')}`;
   },
   // ---------- 3. ลูกค้า ----------
   async customers() {
@@ -112,6 +134,7 @@ const views = {
       { k: 'name', h: 'ชื่อ (LINE)', v: (c) => c.display_name, f: (c) => `${esc(c.display_name)}${c.role ? ` <span class="pill">${c.role === 'owner' ? 'เจ้าของ' : 'พนักงาน'}</span>` : ''}` },
       { k: 'phone', h: 'เบอร์โทร', v: (c) => c.phone, f: (c) => esc(c.phone || '-') },
       { k: 'n', h: 'สั่งแล้ว (ครั้ง)', v: (c) => Number(c.orders_count), f: (c) => c.orders_count },
+      { k: 'pts', h: 'คะแนน', v: (c) => c.points_balance, f: (c) => c.points_balance },
       { k: 'spent', h: 'ยอดซื้อรวม', v: (c) => Number(c.total_spent), f: (c) => baht(c.total_spent) },
       { k: 'last', h: 'สั่งล่าสุด', v: (c) => (c.last_order ? new Date(c.last_order).getTime() : 0), f: (c) => (c.last_order ? fmtDate(c.last_order) : '-') },
       { h: '', f: (c) => `<button class="alt" data-act="customer" data-id="${c.id}">เปิด</button>` }] };
@@ -134,22 +157,63 @@ const views = {
   },
   // ---------- 9. ตั้งค่าหน้าร้าน ----------
   async store() {
-    [D.settings, D.banners] = await Promise.all([q(db.from('shop_settings').select('*').single()), q(db.from('banners').select('*').order('sort_order').order('id'))]);
+    [D.settings, D.banners, D.welcomes] = await Promise.all([q(db.from('shop_settings').select('*').single()), q(db.from('banners').select('*').order('sort_order').order('id')),
+      q(db.from('welcome_messages').select('*').order('sort_order').order('id'))]);
     const s = D.settings;
     $('#view').innerHTML = `<form class="card" data-form="settings"><h3>ตั้งค่าร้าน</h3>
+      <div class="row">${thumb(s.logo_url, '🛍️')}<label style="flex:1">โลโก้ร้าน (JPG/PNG ไม่เกิน 5 MB)<input name="logo" type="file" accept="image/jpeg,image/png,image/webp"></label></div>
+      ${s.logo_url ? '<label class="switch"><input name="nologo" type="checkbox"> ลบโลโก้</label>' : ''}
       <label>ชื่อร้าน<input name="name" required maxlength="60" value="${esc(s.shop_name)}"></label>
       <label>สีธีม<input name="color" type="color" value="${esc(s.theme_color)}"></label>
-      <label>การเรียงสินค้าเริ่มต้น<select name="sort">${[['new', 'มาใหม่'], ['low', 'ราคาต่ำ → สูง'], ['high', 'ราคาสูง → ต่ำ']].map(([k, v]) => `<option value="${k}" ${k === s.default_sort ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-      <label>ข้อความต้อนรับ (ไม่บังคับ)<input name="welcome" maxlength="200" value="${esc(s.welcome_text)}"></label>
+      <label>การเรียงสินค้าเริ่มต้น<select name="sort">${[['custom', 'ตามลำดับที่ร้านจัด'], ['new', 'มาใหม่'], ['low', 'ราคาต่ำ → สูง'], ['high', 'ราคาสูง → ต่ำ']].map(([k, v]) => `<option value="${k}" ${k === s.default_sort ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="switch"><input name="cats" type="checkbox" ${s.show_categories ? 'checked' : ''}> แสดงแถบหมวดหมู่หน้าแรก</label><br>
       <label class="switch"><input name="cod" type="checkbox" ${s.cod_enabled ? 'checked' : ''}> เปิดรับเก็บเงินปลายทาง (COD)</label>
-      <label>ค่าส่งเริ่มต้น (บาท) แอดมินแก้รายออเดอร์ได้ ใส่ 0 = ส่งฟรี<input name="fee" type="number" min="0" step="0.01" required value="${esc(s.shipping_fee)}"></label>
+      <label>ค่าส่งเริ่มต้น (บาท) ตั้งค่าส่งรายที่อยู่ลูกค้าได้ที่แท็บ "ลูกค้า" · ใส่ 0 = ส่งฟรี<input name="fee" type="number" min="0" step="0.01" required value="${esc(s.shipping_fee)}"></label>
       <label>เลขพร้อมเพย์และชื่อบัญชี<input name="pp" maxlength="100" value="${esc(s.promptpay_id)}"></label>
       <button>บันทึก</button></form>
+      <form class="card" data-form="welcome"><h3>ข้อความต้อนรับ (สไลด์เลื่อนหน้าแรก)</h3>
+        <label>ข้อความ<input name="text" required maxlength="200" placeholder="เช่น ยินดีต้อนรับ ลดสูงสุด 50% วันนี้!"></label>
+        <div class="filters"><label>สีตัวอักษร<span class="colorbox"><input name="tc" type="color" value="#ffffff"></span></label><label>สีพื้นหลัง<span class="colorbox"><input name="bc" type="color" value="${esc(s.theme_color)}"></span></label></div>
+        <label>รูปพื้นหลัง (ไม่บังคับ)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label><button>เพิ่มข้อความ</button></form>
+      ${D.welcomes.map((w, i) => `<div class="card"><div class="preview" style="color:${col(w.text_color, '#fff')};background:${col(w.bg_color, '#e8590c')}${safeUrl(w.image_url) ? `;background-image:url(${JSON.stringify(safeUrl(w.image_url)).replace(/"/g, "'")});background-size:cover` : ''}">${esc(w.text)}</div>
+        <div class="row">${arrows('welcome_messages', i, D.welcomes.length, w.id)}${sw('data-wactive', w.id, w.is_active, 'แสดง')}<span><button class="alt" data-act="editwelcome" data-id="${w.id}">แก้ไข</button> <button class="danger" data-act="delwelcome" data-id="${w.id}">ลบ</button></span></div></div>`).join('')}
       <form class="card" data-form="banner"><h3>แบนเนอร์หน้าแรก</h3>
         <label>รูป (JPG/PNG ไม่เกิน 5 MB แนะนำแนวนอน)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
         <label>หัวข้อ<input name="title" maxlength="80"></label><label>ข้อความรอง<input name="sub" maxlength="120"></label><button>เพิ่มแบนเนอร์</button></form>
-      ${D.banners.map((b) => `<div class="card row">${thumb(b.image_url, '🖼️')}<span style="flex:1"><b>${esc(b.title || '(ไม่มีหัวข้อ)')}</b><br><span class="muted">${esc(b.subtitle)}</span></span>${sw('data-bactive', b.id, b.is_active, 'แสดง')}<button class="danger" data-act="delbanner" data-id="${b.id}">ลบ</button></div>`).join('')}`;
+      ${D.banners.map((b, i) => `<div class="card row">${arrows('banners', i, D.banners.length, b.id)}${thumb(b.image_url, '🖼️')}<span style="flex:1"><b>${esc(b.title || '(ไม่มีหัวข้อ)')}</b><br><span class="muted">${esc(b.subtitle)}</span></span>${sw('data-bactive', b.id, b.is_active, 'แสดง')}<button class="danger" data-act="delbanner" data-id="${b.id}">ลบ</button></div>`).join('')}`;
+  },
+  // ---------- คะแนนและบัตรสะสม ----------
+  async loyalty() {
+    [D.settings, D.programs, D.rules, D.products] = await Promise.all([q(db.from('shop_settings').select('*').single()), q(db.from('stamp_programs').select('*').order('id')),
+      q(db.from('stamp_rules').select('*')), q(db.from('products').select('*').order('sort_order'))]);
+    const s = D.settings, pn = (id) => D.products.find((p) => p.id === id)?.name || '-';
+    $('#view').innerHTML = `<form class="card" data-form="points"><h3>⭐ คะแนนสะสม</h3>
+      <label class="switch"><input name="on" type="checkbox" ${s.points_enabled ? 'checked' : ''}> เปิดระบบคะแนน</label>
+      <label>ซื้อทุกกี่บาท ได้ 1 คะแนน (ไม่นับค่าส่ง)<input name="earn" type="number" min="0.01" step="0.01" required value="${esc(s.points_earn_baht)}"></label>
+      <label>1 คะแนน = ส่วนลดกี่บาท<input name="val" type="number" min="0.01" step="0.01" required value="${esc(s.points_baht_value)}"></label>
+      <label>ใช้คะแนนลดได้สูงสุดกี่ % ของยอดสินค้า<input name="max" type="number" min="1" max="100" step="1" required value="${esc(s.points_max_percent)}"></label>
+      <p class="muted">ลูกค้าได้คะแนนเมื่อออเดอร์ "สำเร็จ" และถ้ายกเลิกออเดอร์ คะแนนที่ได้/ที่ใช้จะถูกปรับคืนให้</p><button>บันทึก</button></form>
+      <div class="row"><h3>🎯 บัตรสะสม</h3><button data-act="program" data-id="">+ เพิ่มบัตรสะสม</button></div>
+      ${D.programs.map((p) => `<div class="card">${thumb(p.image_url, '🎯')} <b>${esc(p.title)}</b> ${p.is_active ? '' : '<span class="pill">ปิด</span>'}
+        <div class="muted">ครบ ${p.stamps_needed} ดวง แลก ${esc(pn(p.reward_product_id))} ฟรี 1 ชิ้น</div>
+        ${D.rules.filter((r) => r.program_id === p.id).map((r) => `<div class="muted">• ${r.product_id ? `ซื้อ ${esc(pn(r.product_id))} ทุก ${r.per_qty} ชิ้น` : `ซื้อทุก ${baht(r.per_baht)}`} ได้ ${r.stamps} ดวง</div>`).join('')}
+        <p><button class="alt" data-act="program" data-id="${p.id}">แก้ไข</button></p></div>`).join('') || '<p class="muted">ยังไม่มีบัตรสะสม</p>'}`;
+  },
+  // ---------- เสียงแจ้งเตือน ----------
+  async alerts() {
+    D.settings = await q(db.from('shop_settings').select('*').single());
+    const s = D.settings, L = loadSound();
+    $('#view').innerHTML = `<div class="card"><h3>🔔 เสียงแจ้งเตือนออเดอร์ใหม่ (เครื่องนี้)</h3>
+      <label class="switch"><input type="checkbox" id="sndOn" ${L.on ? 'checked' : ''}> เปิดเสียงเมื่อมีออเดอร์ใหม่หรือมีสลิปเข้า</label>
+      <label>เสียง<select id="sndKind">${Object.entries(PRESETS).map(([k, v]) => `<option value="${k}" ${L.kind === k ? 'selected' : ''}>${v[0]}</option>`).join('')}${safeUrl(s.notify_sound_url) ? `<option value="custom" ${L.kind === 'custom' ? 'selected' : ''}>เสียงที่ร้านอัปโหลด</option>` : ''}</select></label>
+      <label>ความดัง<input type="range" id="sndVol" min="0.1" max="1" step="0.1" value="${L.vol}"></label>
+      <button data-act="testsound">▶ ทดลองฟัง</button>
+      <p class="muted">เสียงจะดังเมื่อเปิดหน้าหลังร้านค้างไว้ (ในทุกแท็บ) และต้องคลิกที่หน้าเว็บอย่างน้อย 1 ครั้งหลังเปิดหน้า เบราว์เซอร์จึงอนุญาตให้เล่นเสียง การตั้งค่านี้จำแยกตามเครื่อง</p></div>
+      ${role === 'owner' ? `<form class="card" data-form="alerts"><h3>เสียงของร้านเอง (ทุกเครื่องเลือกใช้ได้)</h3>
+        <label>อัปโหลดไฟล์เสียง (MP3/WAV/OGG ไม่เกิน 5 MB)<input name="sound" type="file" accept="audio/*"></label>
+        ${safeUrl(s.notify_sound_url) ? '<label class="switch"><input name="nosound" type="checkbox"> ลบเสียงที่อัปโหลดไว้</label><br>' : ''}
+        <label class="switch"><input name="cust" type="checkbox" ${s.notify_customers ? 'checked' : ''}> ส่งแจ้งเตือนถึงลูกค้าทาง LINE (เปิด/ปิดทั้งร้าน — ลูกค้าปิดของตัวเองได้ที่หน้าบัญชี)</label>
+        <p><button>บันทึก</button></p></form>` : ''}`;
   },
   // ---------- 5. เชื่อมต่อ LINE ----------
   async line() {
@@ -173,35 +237,124 @@ const views = {
       <details class="acc"><summary>🔐 รหัสผ่านและการเชื่อมต่อ</summary><p>ระบบไม่เก็บรหัสผ่าน ลูกค้าและแอดมินล็อกอินผ่าน LINE ความปลอดภัยของบัญชีขึ้นกับบัญชี LINE ของแต่ละคน</p>
         <p class="muted">เชื่อมต่อ: Supabase (ฐานข้อมูล) · Cloudflare (เว็บ) · GitHub (โค้ด) · LINE Login · LINE OA</p></details>
       <details class="acc"><summary>💾 สำรองข้อมูล</summary><p>ดาวน์โหลดข้อมูลร้าน (สินค้า ออเดอร์ ลูกค้า โปรโมชั่น ตั้งค่า) เป็นไฟล์ JSON ไม่รวมรูปสลิปและรูปสินค้า</p><button data-act="backup">ดาวน์โหลดไฟล์สำรอง</button></details>
-      <details class="acc" open><summary>📜 ประวัติการใช้งาน (ล่าสุด 100 รายการ)</summary><div class="table"><table><tr><th>เวลา</th><th>ผู้ทำ</th><th>การกระทำ</th><th>รายละเอียด</th></tr>
+      <details class="acc" open><summary>📜 ประวัติการใช้งาน (ล่าสุด 100 รายการ)</summary><p><button class="danger" data-act="clearlog">🧹 ล้างประวัติการใช้งาน</button></p><div class="table"><table><tr><th>เวลา</th><th>ผู้ทำ</th><th>การกระทำ</th><th>รายละเอียด</th></tr>
         ${log.map((l) => `<tr><td>${fmtDate(l.at)}</td><td>${esc(l.actor_name)}</td><td>${esc(l.action)}</td><td>${esc(l.detail)}</td></tr>`).join('') || '<tr><td colspan="4">ยังไม่มีรายการ</td></tr>'}</table></div></details>`;
   },
 };
+
+// ---------- เสียงแจ้งเตือน (WebAudio + เสียงที่ร้านอัปโหลด) ----------
+const PRESETS = { bell: ['🔔 กระดิ่ง', [[880, 0, .25], [1320, .2, .5]]], chime: ['🎶 ติ๊งต่อง', [[660, 0, .3], [880, .3, .3], [1100, .6, .5]]], beep: ['📟 บี๊บ', [[1000, 0, .15], [1000, .25, .15], [1000, .5, .15]]], alarm: ['🚨 เตือนดัง', [[700, 0, .2], [900, .2, .2], [700, .4, .2], [900, .6, .2], [700, .8, .2]]] };
+const loadSound = () => { try { return { on: true, kind: 'bell', vol: 0.8, ...JSON.parse(localStorage.getItem('sound')) }; } catch { return { on: true, kind: 'bell', vol: 0.8 }; } };
+const saveSound = (o) => { try { localStorage.setItem('sound', JSON.stringify(o)); } catch {} };
+let actx = null;
+document.addEventListener('click', () => { try { actx ||= new (window.AudioContext || window.webkitAudioContext)(); actx.resume?.(); } catch {} }, { once: false });
+function playSound(force) {
+  const L = loadSound();
+  if (!L.on && !force) return;
+  try {
+    if (L.kind === 'custom' && safeUrl(D.settings?.notify_sound_url)) { const a = new Audio(D.settings.notify_sound_url); a.volume = L.vol; a.play().catch(() => {}); return; }
+    actx ||= new (window.AudioContext || window.webkitAudioContext)(); actx.resume?.();
+    for (const [f, at, dur] of (PRESETS[L.kind] || PRESETS.bell)[1]) {
+      const o = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + at;
+      o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(L.vol, t0 + .02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + dur + .05);
+    }
+  } catch {}
+}
+let newCount = 0;
+function listenOrders() {
+  db.channel('orders-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'orders' }, (p) => {
+    newCount++; playSound(); toast(`🛒 ออเดอร์ใหม่ #${p.new.id} · ${baht(p.new.total)}`);
+    document.title = `(${newCount}) หลังร้าน`; if (view === 'orders') views.orders();
+  }).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders' }, (p) => {
+    if (p.new.slip_path && p.new.slip_path !== p.old?.slip_path) { playSound(); toast(`🧾 ออเดอร์ #${p.new.id} แนบสลิปแล้ว`); }
+    if (view === 'orders') views.orders();
+  }).subscribe();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { newCount = 0; document.title = 'หลังร้าน'; } });
 
 // ---------- หน้าต่างย่อย ----------
 function openOrder(id) {
   const o = D.orders.find((x) => x.id == id), locked = feeLocked(o);
   modal(`<form data-form="order" data-id="${o.id}"><h3>ออเดอร์ #${o.id} · ${baht(o.total)}</h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
-    <details class="acc" open><summary>สินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${baht(i.unit_price * i.quantity)}</span></div>`).join('')}
-      ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}</details>
+    <details class="acc" open><summary>สินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${i.is_reward ? 'ฟรี' : baht(i.line_total)}</span></div>`).join('')}
+      ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}${Number(o.points_discount) ? `<div class="row"><span>ส่วนลดคะแนน (${o.points_used})</span><span>−${baht(o.points_discount)}</span></div>` : ''}</details>
     <details class="acc" open><summary>ผู้ซื้อและที่อยู่จัดส่ง</summary><b>${esc(o.recipient_name)}</b> · ${esc(o.phone)}<br>${esc(o.address)}
       ${o.lat != null ? `<br><a href="${esc(mapLink(o.lat, o.lng))}" target="_blank" rel="noopener">📍 เปิดหมุดใน Google Maps</a>` : ''}</details>
     ${o.slip_path ? `<p><button type="button" class="alt" data-act="slip" data-id="${esc(o.slip_path)}">ดูสลิป</button></p>` : ''}
     <label>ค่าส่ง (บาท) ใส่ 0 = ส่งฟรี${locked ? ' · แก้ไม่ได้แล้ว' : ' · ลูกค้าจะได้รับแจ้งยอดใหม่ทาง LINE'}<input name="fee" type="number" min="0" step="0.01" value="${esc(o.shipping_fee)}" ${locked ? 'disabled' : ''}></label>
+    ${o.address_id ? '<label class="switch"><input name="savefee" type="checkbox"> บันทึกค่าส่งนี้ไว้กับที่อยู่นี้ (ออเดอร์ถัดไปของที่อยู่นี้จะใช้ค่าส่งนี้)</label>' : ''}
     <label>สถานะ<select name="status" ${o.status === 'cancelled' ? 'disabled' : ''}>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-    <p class="muted">โอนเงิน: ตรวจสลิปแล้วเปลี่ยนเป็น "กำลังจัดส่ง" · จัดส่งถึงแล้วเปลี่ยนเป็น "จัดส่งสำเร็จ" (ออเดอร์จะย้ายไปประวัติ และลูกค้ากดยืนยันรับสินค้าเพื่อเป็น "สำเร็จ")</p>
+    <p class="muted">โอนเงิน: ตรวจสลิปแล้วเปลี่ยนเป็น "กำลังจัดส่ง" · จัดส่งถึงแล้วเปลี่ยนเป็น "จัดส่งสำเร็จ" (ลูกค้ากดยืนยันรับสินค้า หรือแอดมินเปลี่ยนเป็น "สำเร็จ" เอง ถ้าไม่มีใครกด ระบบปิดเป็น "สำเร็จ" ให้หลัง 3 วัน)</p>
     <label>เลขพัสดุ<input name="tracking" maxlength="60" value="${esc(o.tracking_number)}"></label><button>บันทึก</button></form>`);
 }
 function openProduct(id) {
   const p = D.products.find((x) => x.id == id) || {};
+  const tt = D.tiers.filter((t) => t.product_id === p.id).sort((x, y) => x.min_qty - y.min_qty).map((t) => `${t.min_qty}=${Number(t.price)}`).join('\n');
   modal(`<form data-form="product" data-id="${p.id || ''}"><h3>${p.id ? 'แก้ไขสินค้า' : 'เพิ่มสินค้า'}</h3>
     <label>ชื่อ<input name="n" required maxlength="120" value="${esc(p.name)}"></label>
     <label>รายละเอียด<textarea name="d" maxlength="1000">${esc(p.description)}</textarea></label>
     <label>หมวดหมู่<select name="cat"><option value="">ไม่ระบุ</option>${D.categories.map((c) => `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
     <label>ราคา (บาท)<input name="price" type="number" min="0" step="0.01" required value="${esc(p.price)}"></label>
+    <label>ราคาตามจำนวน (บรรทัดละ 1 แพ็ก รูปแบบ จำนวน=ราคารวม) เช่น <b>3=100</b> หมายถึงซื้อ 3 ชิ้นรวม 100 บาท · ซื้อ 7 ชิ้น = 2 แพ็ก + ที่เหลือราคาปกติ<textarea name="tiers" rows="3" placeholder="3=100">${esc(tt)}</textarea></label>
     <label>จำนวนในสต็อก<input name="stock" type="number" min="0" step="1" required value="${esc(p.stock ?? 0)}"></label>
     <label>รูปสินค้า (JPG/PNG ไม่เกิน 5 MB)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    <label class="switch"><input name="feat" type="checkbox" ${p.is_featured ? 'checked' : ''}> สินค้าแนะนำ (ขึ้นหน้าแรก)</label><br>
     <label class="switch"><input name="active" type="checkbox" ${p.is_active === false ? '' : 'checked'}> แสดงในหน้าร้าน</label><p><button>บันทึกสินค้า</button></p></form>`);
+}
+// สินค้าชุด: เลือกสินค้าที่มีอยู่ ราคา/สต็อกคำนวณจากส่วนประกอบ
+function openBundle(id, draft) {
+  const p = D.products.find((x) => x.id == id) || {};
+  const singles = D.products.filter((x) => x.kind === 'single');
+  const items = draft || D.bundleItems.filter((b) => b.bundle_id === p.id).map((b) => ({ product_id: b.product_id, quantity: b.quantity }));
+  const sum = (list) => list.reduce((a, b) => a + (Number(singles.find((x) => x.id === Number(b.product_id))?.price) || 0) * b.quantity, 0);
+  modal(`<form data-form="bundle" data-id="${p.id || ''}"><h3>${p.id ? 'แก้ไขสินค้าชุด' : 'เพิ่มสินค้าชุด'}</h3>
+    <label>ชื่อชุด<input name="n" required maxlength="120" value="${esc(p.name)}"></label>
+    <label>รายละเอียด<textarea name="d" maxlength="1000">${esc(p.description)}</textarea></label>
+    <label>หมวดหมู่<select name="cat"><option value="">ไม่ระบุ</option>${D.categories.map((c) => `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <div id="bparts">${items.map((it, i) => `<div class="row"><select name="bp">${singles.map((x) => `<option value="${x.id}" ${x.id === Number(it.product_id) ? 'selected' : ''}>${esc(x.name)} (${baht(x.price)} · เหลือ ${x.stock})</option>`).join('')}</select>
+      <input name="bq" type="number" min="1" step="1" value="${it.quantity}" style="width:80px" aria-label="จำนวน"><button type="button" class="danger mini" data-act="bdel" data-id="${i}">✕</button></div>`).join('')}</div>
+    <p><button type="button" class="alt" data-act="badd">+ เพิ่มสินค้าในชุด</button></p>
+    <p class="muted">ราคารวมตามราคาปกติของส่วนประกอบ: <b>${baht(sum(items))}</b> · สต็อกของชุดคำนวณจากสต็อกจริงของส่วนประกอบ และจะถูกตัดสต็อกของส่วนประกอบเมื่อมีคนสั่ง</p>
+    <label>ราคาชุดที่ต้องการ (ไม่บังคับ — เว้นว่าง = ใช้ราคารวมจริง)<input name="ovr" type="number" min="0" step="0.01" value="${esc(p.price_override)}"></label>
+    <label>รูป (JPG/PNG ไม่เกิน 5 MB)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    <label class="switch"><input name="feat" type="checkbox" ${p.is_featured ? 'checked' : ''}> สินค้าแนะนำ</label><br>
+    <label class="switch"><input name="active" type="checkbox" ${p.is_active === false ? '' : 'checked'}> แสดงในหน้าร้าน</label><p><button>บันทึกสินค้าชุด</button></p></form>`);
+  $('#modal form').bundleDraft = () => [...document.querySelectorAll('#bparts .row')].map((r) => ({ product_id: Number(r.querySelector('[name=bp]').value), quantity: Math.max(1, Number(r.querySelector('[name=bq]').value) || 1) }));
+}
+function openCat(id) {
+  const c = D.categories.find((x) => x.id == id); if (!c) return;
+  modal(`<form data-form="editcat" data-id="${c.id}"><h3>แก้ไขหมวดหมู่</h3>
+    <label>ชื่อ<input name="n" required maxlength="60" value="${esc(c.name)}"></label><label>ไอคอน (อีโมจิ)<input name="icon" maxlength="4" value="${esc(c.icon)}"></label>
+    <label>รูป (ใหม่ จะแทนที่รูปเดิม)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    ${c.image_url ? '<label class="switch"><input name="noimg" type="checkbox"> ลบรูปเดิม</label>' : ''}<p><button>บันทึก</button></p></form>`);
+}
+function openWelcome(id) {
+  const w = D.welcomes.find((x) => x.id == id); if (!w) return;
+  modal(`<form data-form="editwelcome" data-id="${w.id}"><h3>แก้ไขข้อความต้อนรับ</h3>
+    <label>ข้อความ<input name="text" required maxlength="200" value="${esc(w.text)}"></label>
+    <div class="filters"><label>สีตัวอักษร<input name="tc" type="color" value="${col(w.text_color, '#ffffff')}"></label><label>สีพื้นหลัง<input name="bc" type="color" value="${col(w.bg_color, '#e8590c')}"></label></div>
+    <label>รูปพื้นหลังใหม่<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    ${w.image_url ? '<label class="switch"><input name="noimg" type="checkbox"> ลบรูปเดิม</label>' : ''}<p><button>บันทึก</button></p></form>`);
+}
+function openProgram(id, draft) {
+  const p = draft || D.programs.find((x) => x.id == id) || { stamps_needed: 10, is_active: true, rules: null };
+  const rules = p.rules || D.rules.filter((r) => r.program_id === p.id).map((r) => ({ type: r.product_id ? 'product' : 'spend', product_id: r.product_id, per_qty: r.per_qty || 1, per_baht: r.per_baht || 100, stamps: r.stamps }));
+  const singles = D.products.filter((x) => x.kind === 'single');
+  const popt = (sel) => singles.map((x) => `<option value="${x.id}" ${x.id === Number(sel) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  modal(`<form data-form="program" data-id="${p.id || ''}"><h3>${p.id ? 'แก้ไขบัตรสะสม' : 'เพิ่มบัตรสะสม'}</h3>
+    <label>ชื่อบัตร<input name="title" required maxlength="80" value="${esc(p.title)}"></label>
+    <label>ครบกี่ดวงจึงแลกได้<input name="need" type="number" min="1" max="50" step="1" required value="${esc(p.stamps_needed)}"></label>
+    <label>ของรางวัล (แลกฟรี 1 ชิ้น)<select name="reward">${popt(p.reward_product_id)}</select></label>
+    <label>รูปบัตร (ไม่บังคับ)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    <h4>กติกาการได้แสตมป์</h4><div id="rules">${rules.map((r, i) => `<div class="card"><div class="row"><select name="rt"><option value="product" ${r.type === 'product' ? 'selected' : ''}>ซื้อสินค้าที่กำหนด</option><option value="spend" ${r.type === 'spend' ? 'selected' : ''}>ซื้อครบจำนวนเงิน</option></select>
+      <button type="button" class="danger mini" data-act="rdel" data-id="${i}">✕</button></div>
+      <label>สินค้า (กรณีซื้อสินค้าที่กำหนด)<select name="rp">${popt(r.product_id)}</select></label>
+      <div class="filters"><label>ทุก ๆ (ชิ้น)<input name="rq" type="number" min="1" step="1" value="${r.per_qty}"></label><label>หรือทุก ๆ (บาท)<input name="rb" type="number" min="1" step="0.01" value="${r.per_baht}"></label><label>ได้ (ดวง)<input name="rs" type="number" min="1" step="1" value="${r.stamps}"></label></div></div>`).join('')}</div>
+    <p><button type="button" class="alt" data-act="radd">+ เพิ่มกติกา</button></p>
+    <p class="muted">เช่น "ซื้อน้ำดิบทุก 1 ชิ้น ได้ 1 ดวง" หรือ "ซื้อทุก 100 บาท ได้ 1 ดวง" · แสตมป์เข้าเมื่อออเดอร์สำเร็จ</p>
+    <label class="switch"><input name="active" type="checkbox" ${p.is_active ? 'checked' : ''}> เปิดใช้งาน</label><p><button>บันทึก</button></p></form>`);
+  $('#modal form').rulesDraft = () => [...document.querySelectorAll('#rules .card')].map((c) => ({ type: c.querySelector('[name=rt]').value, product_id: Number(c.querySelector('[name=rp]').value) || null, per_qty: Number(c.querySelector('[name=rq]').value) || 1, per_baht: Number(c.querySelector('[name=rb]').value) || 100, stamps: Number(c.querySelector('[name=rs]').value) || 1 }));
 }
 function openCoupon(id) {
   const c = D.coupons.find((x) => x.id == id) || { kind: 'percent', is_active: true, min_total: 0 };
@@ -220,13 +373,41 @@ function openCoupon(id) {
 }
 async function openCustomer(id) {
   const c = D.customers.find((x) => x.id === id);
-  const hist = await q(db.from('orders').select('id,status,total,created_at,order_items(product_name,quantity)').eq('user_id', id).order('id', { ascending: false }));
+  const [hist, addrs, stamps, plog, progs] = await Promise.all([
+    q(db.from('orders').select('id,status,total,created_at,order_items(product_name,quantity)').eq('user_id', id).order('id', { ascending: false })),
+    q(db.from('addresses').select('*').eq('user_id', id).order('is_default', { ascending: false }).order('id')),
+    q(db.from('stamp_ledger').select('program_id,delta').eq('user_id', id)), q(db.from('points_ledger').select('delta').eq('user_id', id)),
+    q(db.from('stamp_programs').select('*').order('id'))]);
+  D.cust = { id, addrs };
+  const bal = (pid) => stamps.filter((x) => x.program_id === pid).reduce((a, x) => a + x.delta, 0);
   modal(`<div class="row"><span>${thumb(c.picture_url, '👤')}</span><div style="flex:1"><b>${esc(c.display_name)}</b><div class="muted">สมัคร ${fmtDate(c.created_at)}</div></div></div>
-    <div class="stat"><div class="card"><b>${c.orders_count}</b>ครั้งที่สั่ง</div><div class="card"><b>${baht(c.total_spent)}</b>ยอดซื้อรวม</div></div>
-    <details class="acc" open><summary>ข้อมูลติดต่อ</summary>📞 ${esc(c.phone || '-')}<br>🏠 ${esc(c.address || '-')}
-      ${c.lat != null ? `<br><a href="${esc(mapLink(c.lat, c.lng))}" target="_blank" rel="noopener">📍 เปิดหมุดใน Google Maps</a>` : ''}</details>
-    <details class="acc" open><summary>ประวัติการสั่งซื้อ (${hist.length})</summary>${hist.map((o) => `<div class="row"><span>#${o.id} · ${fmtDate(o.created_at)}<br><span class="muted">${o.order_items.map((i) => `${esc(i.product_name)}×${i.quantity}`).join(', ')}</span></span><span>${baht(o.total)}<br><span class="pill">${STATUS[o.status]}</span></span></div>`).join('') || '<p class="muted">ยังไม่เคยสั่ง</p>'}</details>
+    <div class="stat"><div class="card"><b>${c.orders_count}</b>ครั้งที่สั่ง</div><div class="card"><b>${baht(c.total_spent)}</b>ยอดซื้อรวม</div><div class="card"><b>${c.points_balance}</b>คะแนน</div></div>
+    <form data-form="custprofile" data-id="${c.id}" class="card"><h4>ข้อมูลลูกค้า</h4>
+      <label>ชื่อ<input name="n" maxlength="100" value="${esc(c.display_name)}"></label><label>เบอร์โทร<input name="p" type="tel" maxlength="30" value="${esc(c.phone)}"></label><button>บันทึกข้อมูล</button></form>
+    <details class="acc" open><summary>สมุดที่อยู่และค่าส่ง (${addrs.length})</summary>
+      ${addrs.map((a) => `<div class="card"><div class="row"><b>${esc(a.label || 'ที่อยู่')}</b>${a.is_default ? '<span class="pill">ค่าเริ่มต้น</span>' : ''}</div>${esc(a.recipient_name)} · ${esc(a.phone)}<br>${esc(a.address)}
+        ${a.lat != null ? `<br><a href="${esc(mapLink(a.lat, a.lng))}" target="_blank" rel="noopener">📍 เปิดหมุดใน Google Maps</a>` : ''}
+        <div>ค่าส่งที่บันทึกไว้: <b>${a.shipping_fee != null ? (Number(a.shipping_fee) ? baht(a.shipping_fee) : 'ส่งฟรี') : 'ใช้ค่าส่งเริ่มต้นของร้าน'}</b></div>
+        <div class="row"><button class="alt" data-act="custaddr" data-id="${a.id}">แก้ไข</button><button class="danger" data-act="custdel" data-id="${a.id}">ลบ</button></div></div>`).join('') || '<p class="muted">ยังไม่มีที่อยู่</p>'}
+      <button class="alt" data-act="custaddr" data-id="">+ เพิ่มที่อยู่</button></details>
+    <details class="acc"><summary>⭐ คะแนน / 🎯 แสตมป์</summary>
+      <form data-form="adjust" data-id="${c.id}" data-kind="points" class="row"><span>คะแนน ${c.points_balance}</span><input name="d" type="number" step="1" placeholder="+/− จำนวน" required style="width:110px"><button class="alt">ปรับคะแนน</button></form>
+      ${progs.map((p) => `<form data-form="adjust" data-id="${c.id}" data-kind="stamp" data-program="${p.id}" class="row"><span>${esc(p.title)}: ${bal(p.id)}/${p.stamps_needed}</span><input name="d" type="number" step="1" placeholder="+/−" required style="width:110px"><button class="alt">ปรับแสตมป์</button></form>`).join('')}
+      <p class="muted">ใช้ค่าติดลบเพื่อหักออก การปรับจะถูกบันทึกในประวัติ</p></details>
+    <details class="acc"><summary>ประวัติการสั่งซื้อ (${hist.length})</summary>${hist.map((o) => `<div class="row"><span>#${o.id} · ${fmtDate(o.created_at)}<br><span class="muted">${o.order_items.map((i) => `${esc(i.product_name)}×${i.quantity}`).join(', ')}</span></span><span>${baht(o.total)}<br><span class="pill">${STATUS[o.status]}</span></span></div>`).join('') || '<p class="muted">ยังไม่เคยสั่ง</p>'}</details>
     ${role === 'owner' && c.role !== 'owner' ? `<label class="switch"><input type="checkbox" data-staff="${c.id}" ${c.role === 'staff' ? 'checked' : ''}> ตั้งเป็นพนักงานหลังร้าน</label>` : ''}`);
+}
+function openAddr(uid, aid, draft) {
+  const base = (D.cust?.addrs || []).find((x) => x.id == aid) || { label: 'บ้าน', recipient_name: '', phone: '', address: '', lat: null, lng: null, shipping_fee: null };
+  const a = { ...base, ...(draft || {}) };
+  modal(`<form data-form="custaddr" data-id="${aid || ''}" data-user="${uid}"><h3>${aid ? 'แก้ไขที่อยู่' : 'เพิ่มที่อยู่'}ลูกค้า</h3>
+    <label>ประเภท<select name="label">${['บ้าน', 'ที่ทำงาน', 'อื่นๆ'].map((l) => `<option ${l === a.label ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label>ชื่อผู้รับ<input name="n" required maxlength="100" value="${esc(a.recipient_name)}"></label><label>เบอร์โทร<input name="p" required maxlength="30" value="${esc(a.phone)}"></label>
+    <label>ที่อยู่<textarea name="a" required maxlength="500" rows="3">${esc(a.address)}</textarea></label>
+    <div class="row"><button type="button" class="alt" data-act="custpin">📍 ปักหมุด</button><span class="muted">${a.lat != null ? `✅ ${Number(a.lat).toFixed(5)}, ${Number(a.lng).toFixed(5)}` : 'ยังไม่ได้ปักหมุด'}</span></div>
+    <label>ค่าส่งของที่อยู่นี้ (บาท) — เว้นว่าง = ใช้ค่าส่งเริ่มต้น · 0 = ส่งฟรี<input name="fee" type="number" min="0" step="0.01" value="${esc(a.shipping_fee)}"></label>
+    <p><button>บันทึกที่อยู่</button></p></form>`);
+  $('#modal form').coords = { lat: a.lat, lng: a.lng };
 }
 
 // ---------- เหตุการณ์ ----------
@@ -235,6 +416,9 @@ async function upload(bucket, file, prefix = '') {
   check(await db.storage.from(bucket).upload(path, file));
   return db.storage.from(bucket).getPublicUrl(path).data.publicUrl;
 }
+const SKIP = new Set(['bp', 'bq', 'rt', 'rp', 'rq', 'rb', 'rs', 'image']);
+function snap(f) { return [...f.elements].filter((x) => x.name && !SKIP.has(x.name) && x.type !== 'file').map((x) => [x.name, x.type === 'checkbox' ? x.checked : x.value]); }
+function unsnap(f, list) { for (const [n, v] of list) { const x = f.elements[n]; if (!x) continue; if (x.type === 'checkbox') x.checked = v; else x.value = v; } }
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-act]'); if (!t || !ready) return;
   const { act, id } = t.dataset;
@@ -248,11 +432,47 @@ document.addEventListener('click', async (e) => {
   else if (act === 'delcat' && confirm('ลบหมวดหมู่นี้? สินค้าในหมวดจะไม่มีหมวด')) { check(await db.from('categories').delete().eq('id', id)); toast('ลบแล้ว'); views.categories(); }
   else if (act === 'delbanner' && confirm('ลบแบนเนอร์นี้?')) { check(await db.from('banners').delete().eq('id', id)); toast('ลบแล้ว'); views.store(); }
   else if (act === 'slip') { const w = window.open(''); const d = check(await db.storage.from('slips').createSignedUrl(id, 60)); w.location = d.signedUrl; }
+  else if (act === 'move') await move(t.dataset.t, id, t.dataset.d);
+  else if (act === 'sound') setView('alerts');
+  else if (act === 'testsound') { const L = { on: $('#sndOn').checked, kind: $('#sndKind').value, vol: Number($('#sndVol').value) }; saveSound(L); playSound(true); }
+  else if (act === 'clearhist') {
+    if (!confirm('ล้างประวัติออเดอร์? ออเดอร์ที่จบแล้วจะถูกซ่อนจากรายการนี้ (ยอดขายและรายงานไม่หาย)')) return;
+    const n = check(await db.rpc('clear_order_history')); toast(`ล้างประวัติแล้ว ${n} รายการ`); views.orders();
+  }
+  else if (act === 'clearlog') {
+    if (!confirm('ล้างประวัติการใช้งานทั้งหมด? ย้อนกลับไม่ได้')) return;
+    const n = check(await db.rpc('clear_audit_log')); toast(`ลบแล้ว ${n} รายการ`); views.system();
+  }
+  else if (act === 'bundle') openBundle(id);
+  else if (act === 'badd' || act === 'bdel') {
+    const f = t.closest('form'), keep = snap(f), list = f.bundleDraft();
+    if (act === 'badd') list.push({ product_id: D.products.find((x) => x.kind === 'single')?.id, quantity: 1 }); else list.splice(Number(id), 1);
+    openBundle(f.dataset.id, list); unsnap($('#modal form'), keep);
+  }
+  else if (act === 'editcat') openCat(id);
+  else if (act === 'editwelcome') openWelcome(id);
+  else if (act === 'delwelcome' && confirm('ลบข้อความนี้?')) { check(await db.from('welcome_messages').delete().eq('id', id)); toast('ลบแล้ว'); views.store(); }
+  else if (act === 'program') { if (!D.products.some((x) => x.kind === 'single')) return toast('ต้องมีสินค้าก่อนจึงตั้งของรางวัลได้', true); openProgram(id); }
+  else if (act === 'radd' || act === 'rdel') {
+    const f = t.closest('form'), keep = snap(f), list = f.rulesDraft();
+    if (act === 'radd') list.push({ type: 'product', product_id: D.products.find((x) => x.kind === 'single')?.id, per_qty: 1, per_baht: 100, stamps: 1 }); else list.splice(Number(id), 1);
+    openProgram(f.dataset.id, { ...(D.programs.find((x) => x.id == f.dataset.id) || { stamps_needed: 10, is_active: true }), rules: list }); unsnap($('#modal form'), keep);
+  }
+  else if (act === 'custaddr') openAddr(D.cust.id, id);
+  else if (act === 'custdel' && confirm('ลบที่อยู่นี้?')) { check(await db.rpc('admin_delete_address', { p_id: Number(id) })); toast('ลบแล้ว'); await openCustomer(D.cust.id); }
+  else if (act === 'custpin') {
+    const f = t.closest('form'), uid = f.dataset.user, aid = f.dataset.id;
+    const keep = { label: f.label.value, recipient_name: f.n.value, phone: f.p.value, address: f.a.value, shipping_fee: f.fee.value };
+    pickLocation(f.coords, async (pos) => {
+      if (!keep.address.trim()) keep.address = ((await reverseGeocode(pos.lat, pos.lng)) || '').slice(0, 500);
+      openAddr(uid, aid, { ...keep, lat: pos.lat, lng: pos.lng });
+    });
+  }
   else if (act === 'backup') {
     const get = (t, s = '*') => db.from(t).select(s);
-    const [products, categories, orders, profiles, coupons, banners, settings] = await Promise.all([get('products'), get('categories'), get('orders', '*, order_items(*)'), get('profiles'), get('coupons'), get('banners'), get('shop_settings')].map(q));
+    const [products, categories, orders, profiles, coupons, banners, settings, addresses, welcome_messages, product_tiers, bundle_items, stamp_programs, stamp_rules] = await Promise.all([get('products'), get('categories'), get('orders', '*, order_items(*)'), get('profiles'), get('coupons'), get('banners'), get('shop_settings'), get('addresses'), get('welcome_messages'), get('product_tiers'), get('bundle_items'), get('stamp_programs'), get('stamp_rules')].map(q));
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), products, categories, orders, profiles, coupons, banners, settings }, null, 1)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), products, categories, orders, profiles, coupons, banners, settings, addresses, welcome_messages, product_tiers, bundle_items, stamp_programs, stamp_rules }, null, 1)], { type: 'application/json' }));
     a.download = `backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(a.href);
     toast('ดาวน์โหลดไฟล์สำรองแล้ว');
   }
@@ -268,6 +488,9 @@ document.addEventListener('change', async (e) => {
   if (d.stock) { const p = D.products.find((x) => x.id == d.stock); const old = p.stock; await upd('products', d.stock, { stock: Number(el.value) }, 'อัปเดตสต็อกแล้ว', () => { el.value = old; }); p.stock = Number(el.value); }
   else if (d.active) await upd('products', d.active, { is_active: el.checked }, el.checked ? 'แสดงสินค้าแล้ว' : 'ซ่อนสินค้าแล้ว', () => { el.checked = !el.checked; });
   else if (d.cactive) await upd('coupons', d.cactive, { is_active: el.checked }, el.checked ? 'เปิดโปรโมชั่นแล้ว' : 'ปิดโปรโมชั่นแล้ว', () => { el.checked = !el.checked; });
+  else if (d.feat) await upd('products', d.feat, { is_featured: el.checked }, el.checked ? 'ตั้งเป็นสินค้าแนะนำแล้ว' : 'เอาออกจากสินค้าแนะนำแล้ว', () => { el.checked = !el.checked; });
+  else if (d.wactive) await upd('welcome_messages', d.wactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
+  else if (['sndOn', 'sndKind', 'sndVol'].includes(el.id)) saveSound({ on: $('#sndOn').checked, kind: $('#sndKind').value, vol: Number($('#sndVol').value) });
   else if (d.bactive) await upd('banners', d.bactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
   else if (d.staff) {
     const { error } = await db.rpc('set_staff', { p_user: d.staff, p_on: el.checked });
@@ -282,24 +505,82 @@ document.addEventListener('submit', async (e) => {
     if (kind === 'order') {
       const ord = D.orders.find((o) => o.id == id), old = ord.status;
       if (f.status.value === 'cancelled' && old !== 'cancelled' && !confirm('ยกเลิกออเดอร์นี้? เปิดกลับไม่ได้ และจะคืนสต็อก')) return;
-      if (!f.fee.disabled && Number(f.fee.value) !== Number(ord.shipping_fee)) check(await db.rpc('set_order_shipping', { p_order: Number(id), p_fee: f.fee.value }));
+      const save = !!f.savefee?.checked;
+      if ((!f.fee.disabled && Number(f.fee.value) !== Number(ord.shipping_fee)) || save) check(await db.rpc('set_order_shipping', { p_order: Number(id), p_fee: f.fee.disabled ? ord.shipping_fee : f.fee.value, p_save: save }));
       check(await db.from('orders').update({ status: f.status.value, tracking_number: f.tracking.value || null }).eq('id', id));
       $('#modal').close(); toast('บันทึกแล้ว'); views.orders();
     } else if (kind === 'product') {
-      const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price: f.price.value, stock: f.stock.value, is_active: f.active.checked };
+      const tiers = [];
+      for (const line of f.tiers.value.split('\n').map((x) => x.trim()).filter(Boolean)) {
+        const m = line.match(/^(\d+)\s*=\s*(\d+(?:\.\d+)?)$/);
+        if (!m || Number(m[1]) < 2) return toast(`รูปแบบราคาตามจำนวนไม่ถูกต้อง: "${line}" (ต้องเป็น จำนวน=ราคา เช่น 3=100 และจำนวนอย่างน้อย 2)`, true);
+        tiers.push({ min_qty: Number(m[1]), price: Number(m[2]) });
+      }
+      if (new Set(tiers.map((t) => t.min_qty)).size !== tiers.length) return toast('มีจำนวนซ้ำกันในราคาตามจำนวน', true);
+      const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price: f.price.value, stock: f.stock.value, is_active: f.active.checked, is_featured: f.feat.checked };
       if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0]);
-      check(await (id ? db.from('products').update(row).eq('id', id) : db.from('products').insert(row)));
+      const saved = check(await (id ? db.from('products').update(row).eq('id', id).select().single() : db.from('products').insert(row).select().single()));
+      check(await db.rpc('save_tiers', { p_product: saved.id, p_tiers: tiers }));
       $('#modal').close(); toast('บันทึกสินค้าแล้ว'); views.products();
+    } else if (kind === 'bundle') {
+      const items = f.bundleDraft();
+      if (!items.length) return toast('สินค้าชุดต้องมีสินค้าอย่างน้อย 1 รายการ', true);
+      if (new Set(items.map((i) => i.product_id)).size !== items.length) return toast('เลือกสินค้าซ้ำกันในชุด', true);
+      const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price_override: num(f.ovr.value), is_active: f.active.checked, is_featured: f.feat.checked, kind: 'bundle' };
+      if (!id) { row.price = 0; row.stock = 0; }
+      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0]);
+      const saved = check(await (id ? db.from('products').update(row).eq('id', id).select().single() : db.from('products').insert(row).select().single()));
+      check(await db.rpc('save_bundle', { p_bundle: saved.id, p_items: items }));
+      $('#modal').close(); toast('บันทึกสินค้าชุดแล้ว'); views.products();
+    } else if (kind === 'editcat') {
+      const row = { name: f.n.value.trim(), icon: f.icon.value.trim() || null };
+      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'cat-'); else if (f.noimg?.checked) row.image_url = null;
+      check(await db.from('categories').update(row).eq('id', id)); $('#modal').close(); toast('บันทึกแล้ว'); views.categories();
+    } else if (kind === 'welcome' || kind === 'editwelcome') {
+      const row = { text: f.text.value.trim(), text_color: f.tc.value, bg_color: f.bc.value };
+      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'welcome-'); else if (f.noimg?.checked) row.image_url = null;
+      check(await (id ? db.from('welcome_messages').update(row).eq('id', id) : db.from('welcome_messages').insert(row)));
+      if (id) $('#modal').close(); toast('บันทึกแล้ว'); views.store();
+    } else if (kind === 'points') {
+      check(await db.from('shop_settings').update({ points_enabled: f.on.checked, points_earn_baht: f.earn.value, points_baht_value: f.val.value, points_max_percent: f.max.value }).eq('id', true));
+      toast('บันทึกแล้ว');
+    } else if (kind === 'program') {
+      const rules = f.rulesDraft();
+      if (!rules.length) return toast('เพิ่มกติกาการได้แสตมป์อย่างน้อย 1 ข้อ', true);
+      const row = { title: f.title.value.trim(), stamps_needed: Number(f.need.value), reward_product_id: Number(f.reward.value), is_active: f.active.checked };
+      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'stamp-');
+      const saved = check(await (id ? db.from('stamp_programs').update(row).eq('id', id).select().single() : db.from('stamp_programs').insert(row).select().single()));
+      check(await db.from('stamp_rules').delete().eq('program_id', saved.id));
+      check(await db.from('stamp_rules').insert(rules.map((r) => r.type === 'product' ? { program_id: saved.id, product_id: r.product_id, per_qty: r.per_qty, stamps: r.stamps } : { program_id: saved.id, per_baht: r.per_baht, stamps: r.stamps })));
+      $('#modal').close(); toast('บันทึกบัตรสะสมแล้ว'); views.loyalty();
+    } else if (kind === 'alerts') {
+      const row = { notify_customers: f.cust.checked };
+      if (f.sound.files[0]) { const sf = f.sound.files[0]; if (sf.size > 5 * 1024 * 1024) return toast('ไฟล์เสียงใหญ่เกิน 5 MB', true); row.notify_sound_url = await upload('site', sf, 'sound-'); }
+      else if (f.nosound?.checked) row.notify_sound_url = null;
+      check(await db.from('shop_settings').update(row).eq('id', true)); toast('บันทึกแล้ว'); views.alerts();
+    } else if (kind === 'custprofile') {
+      check(await db.rpc('admin_update_profile', { p_user: id, p_name: f.n.value, p_phone: f.p.value })); toast('บันทึกข้อมูลลูกค้าแล้ว');
+      D.customers = await q(db.rpc('customer_summary')); await openCustomer(id);
+    } else if (kind === 'custaddr') {
+      check(await db.rpc('admin_save_address', { p_user: f.dataset.user, p_id: id ? Number(id) : null, p: { label: f.label.value, recipient_name: f.n.value, phone: f.p.value, address: f.a.value, lat: f.coords.lat ?? '', lng: f.coords.lng ?? '', shipping_fee: f.fee.value } }));
+      toast('บันทึกที่อยู่แล้ว'); await openCustomer(f.dataset.user);
+    } else if (kind === 'adjust') {
+      const d = Number(f.d.value);
+      check(await db.rpc('admin_adjust', { p_user: id, p_kind: f.dataset.kind, p_program: f.dataset.program ? Number(f.dataset.program) : null, p_delta: d, p_reason: 'adjust' }));
+      toast('ปรับแล้ว'); D.customers = await q(db.rpc('customer_summary')); await openCustomer(id);
     } else if (kind === 'category') {
-      check(await db.from('categories').insert({ name: f.n.value.trim(), icon: f.icon.value.trim() || null })); toast('เพิ่มหมวดหมู่แล้ว'); views.categories();
+      const image_url = f.image.files[0] ? await upload('product-images', f.image.files[0], 'cat-') : null;
+      check(await db.from('categories').insert({ name: f.n.value.trim(), icon: f.icon.value.trim() || null, image_url })); toast('เพิ่มหมวดหมู่แล้ว'); views.categories();
     } else if (kind === 'coupon') {
       const row = { title: f.title.value, code: f.code.value.trim().toUpperCase() || null, kind: f.kind.value, value: f.value.value, min_total: f.min.value || 0,
         max_discount: num(f.max.value), starts_at: fromLocal(f.from.value), ends_at: fromLocal(f.to.value), usage_limit: num(f.limit.value), is_active: f.active.checked };
       check(await (id ? db.from('coupons').update(row).eq('id', id) : db.from('coupons').insert(row)));
       $('#modal').close(); toast('บันทึกโปรโมชั่นแล้ว'); views.promos();
     } else if (kind === 'settings') {
-      check(await db.from('shop_settings').update({ shop_name: f.name.value, theme_color: f.color.value, default_sort: f.sort.value, welcome_text: f.welcome.value || null,
-        show_categories: f.cats.checked, cod_enabled: f.cod.checked, shipping_fee: f.fee.value, promptpay_id: f.pp.value }).eq('id', true));
+      const row = { shop_name: f.name.value, theme_color: f.color.value, default_sort: f.sort.value,
+        show_categories: f.cats.checked, cod_enabled: f.cod.checked, shipping_fee: f.fee.value, promptpay_id: f.pp.value };
+      if (f.logo.files[0]) row.logo_url = await upload('product-images', f.logo.files[0], 'logo-'); else if (f.nologo?.checked) row.logo_url = null;
+      check(await db.from('shop_settings').update(row).eq('id', true));
       applyTheme(f.color.value); toast('บันทึกแล้ว');
     } else if (kind === 'banner') {
       const file = f.image.files[0];
@@ -320,6 +601,8 @@ document.addEventListener('submit', async (e) => {
   const allowed = Object.keys(TABS).filter((k) => role === 'owner' || !OWNER_ONLY.includes(k));
   $('#tabs').innerHTML = allowed.map((k) => `<button role="tab" data-act="tab" data-id="${k}">${TABS[k]}</button>`).join('');
   ready = true;
+  D.settings = (await db.from('shop_settings').select('*').single()).data || {};
+  listenOrders();
   setView(allowed[0]);
 })();
 </script>
