@@ -335,44 +335,36 @@ function showOrder(id) {
       <label>แนบสลิป (JPG, PNG ไม่เกิน 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" data-slip="${o.id}"></label></details>` : ''}
     ${o.status === 'delivered' ? `<p><button data-act="received" data-id="${o.id}">✅ ได้รับสินค้าแล้ว</button></p><p class="muted">ไม่กดก็ได้ ระบบจะปิดออเดอร์ให้เองหลังจัดส่งสำเร็จ 3 วัน</p>` : ''}`);
 }
-// ฟอร์มที่อยู่ (เพิ่ม/แก้ไข) พร้อมปักหมุด
-function addrForm(id) {
-  const a = addresses.find((x) => x.id == id) || { label: addresses.length ? 'อื่นๆ' : 'บ้าน', recipient_name: profile?.display_name || '', phone: profile?.phone || '', address: '', lat: null, lng: null };
-  let lat = a.lat, lng = a.lng;
-  modal(`<h3>${a.id ? 'แก้ไขที่อยู่' : 'เพิ่มที่อยู่'}</h3><form id="addrForm">
+// ฟอร์มที่อยู่ (เพิ่ม/แก้ไข) พร้อมปักหมุด; d = ค่าที่พิมพ์ค้างไว้ตอนกลับมาจากแผนที่
+function addrForm(id, d) {
+  const base = addresses.find((x) => x.id == id) || { label: addresses.length ? 'อื่นๆ' : 'บ้าน', recipient_name: profile?.display_name || '', phone: profile?.phone || '', address: '', lat: null, lng: null };
+  const a = { ...base, ...(d || {}) };
+  modal(`<h3>${base.id ? 'แก้ไขที่อยู่' : 'เพิ่มที่อยู่'}</h3><form id="addrForm">
     <label>ประเภท<select name="label">${LABELS.map((l) => `<option ${l === a.label ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label>ชื่อผู้รับ<input name="n" required maxlength="100" value="${esc(a.recipient_name)}"></label>
     <label>เบอร์โทร<input name="p" type="tel" required maxlength="30" value="${esc(a.phone)}"></label>
     <label>ที่อยู่<textarea name="a" required maxlength="500" rows="3">${esc(a.address)}</textarea></label>
-    <div class="row"><button type="button" class="alt" id="pinBtn">📍 ปักหมุดบนแผนที่</button><span class="muted" id="pinState"></span></div>
+    <div class="row"><button type="button" class="alt" id="pinBtn">📍 ปักหมุดบนแผนที่</button><span class="muted">${a.lat != null ? '✅ ปักหมุดแล้ว' : 'ยังไม่ได้ปักหมุด (ไม่บังคับ)'}</span></div>
     <p><button>บันทึกที่อยู่</button></p></form>`);
-  const f = $('#addrForm'), state = () => { $('#pinState').textContent = lat != null ? '✅ ปักหมุดแล้ว' : 'ยังไม่ได้ปักหมุด (ไม่บังคับ)'; };
-  state();
-  $('#pinBtn').onclick = () => {
-    const keep = { label: f.label.value, n: f.n.value, p: f.p.value, a: f.a.value };
-    pickLocation({ lat, lng }, async (pos) => {
-      lat = pos.lat; lng = pos.lng;
-      let text = keep.a;
-      if (!text.trim()) { text = ((await reverseGeocode(lat, lng)) || '').slice(0, 500); if (text) toast('เติมที่อยู่จากหมุดให้แล้ว ตรวจสอบและแก้ไขได้'); }
-      addrForm.draft = { ...keep, a: text, lat, lng };
-      addrForm2(a, keep, text, lat, lng);
-    });
-  };
+  const f = $('#addrForm');
+  const vals = () => ({ label: f.label.value, recipient_name: f.n.value, phone: f.p.value, address: f.a.value });
+  $('#pinBtn').onclick = () => pickLocation({ lat: a.lat, lng: a.lng }, async (pos) => {
+    const cur = vals();
+    if (!cur.address.trim()) {
+      cur.address = ((await reverseGeocode(pos.lat, pos.lng)) || '').slice(0, 500);
+      if (cur.address) toast('เติมที่อยู่จากหมุดให้แล้ว ตรวจสอบและแก้ไขได้');
+    }
+    addrForm(id, { ...cur, lat: pos.lat, lng: pos.lng });
+  });
   f.onsubmit = async (e) => {
     e.preventDefault();
     const btn = f.querySelector('button:not([type=button])'); btn.disabled = true;
-    const row = { label: f.label.value, recipient_name: f.n.value.trim(), phone: f.p.value.trim(), address: f.a.value.trim(), lat, lng };
-    const res = a.id ? await db.from('addresses').update(row).eq('id', a.id).select().single() : await db.from('addresses').insert({ ...row, user_id: user.id }).select().single();
+    const v = vals();
+    const row = { label: v.label, recipient_name: v.recipient_name.trim(), phone: v.phone.trim(), address: v.address.trim(), lat: a.lat, lng: a.lng };
+    const res = base.id ? await db.from('addresses').update(row).eq('id', base.id).select().single() : await db.from('addresses').insert({ ...row, user_id: user.id }).select().single();
     if (res.error) { btn.disabled = false; return toast(friendly(res.error.message), true); }
     addrId = res.data.id; await loadAddresses(); $('#modal').close(); toast('บันทึกที่อยู่แล้ว'); render();
   };
-}
-// เปิดฟอร์มใหม่หลังปักหมุดเสร็จ โดยคงค่าที่พิมพ์ไว้
-function addrForm2(a, keep, text, lat, lng) {
-  const tmp = { ...a, label: keep.label, recipient_name: keep.n, phone: keep.p, address: text, lat, lng };
-  const i = addresses.findIndex((x) => x.id === a.id);
-  if (i >= 0) { const old = addresses[i]; addresses[i] = tmp; addrForm(a.id); addresses[i] = old; }
-  else { addresses.push({ ...tmp, id: '__new' }); addrForm('__new'); addresses.pop(); $('#addrForm').dataset.new = '1'; }
 }
 
 // ---------- ตัวจัดการเหตุการณ์ ----------
