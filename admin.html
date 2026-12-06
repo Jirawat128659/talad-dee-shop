@@ -6,54 +6,108 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
+<header class="navbar">
   <h1>หลังร้าน</h1>
-  <button id="bOrders">ออเดอร์</button>
-  <button id="bProducts">สินค้า</button>
-  <button id="bSettings">ตั้งค่าร้าน</button>
   <a class="btn" href="index.html">หน้าร้าน</a>
 </header>
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="orders">ออเดอร์</button>
+  <button role="tab" data-tab="products">สินค้า</button>
+  <button role="tab" data-tab="categories">หมวดหมู่</button>
+  <button role="tab" data-tab="settings">ตั้งค่าร้าน</button>
+</nav>
 <main id="view">กำลังโหลด...</main>
+<dialog id="modal"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="common.js"></script>
 <script>
-let products = [];
+let orders = [], products = [], categories = [];
+let query = '', status = '', sortKey = 'id', sortDir = -1, current = 'orders';
+
+function setTab(name) {
+  if (current !== name) { query = ''; sortKey = 'id'; sortDir = -1; }
+  current = name;
+  document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === name));
+}
+const head = (cols) => '<tr>' + cols.map(([k, v]) => `<th>${k ? `<button data-sort="${k}">${v}${sortKey === k ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</button>` : v}</th>`).join('') + '</tr>';
+const sorted = (list) => [...list].sort((a, b) => sortDir * (typeof a[sortKey] === 'string' && isNaN(a[sortKey])
+  ? a[sortKey].localeCompare(b[sortKey], 'th') : a[sortKey] - b[sortKey]));
 
 async function showOrders() {
-  const orders = check(await db.from('orders').select('*, order_items(*)').order('id', { ascending: false }).limit(100));
-  $('#view').innerHTML = orders.length ? orders.map((o) => `
-    <form class="card" data-order="${o.id}">
-      <div class="row"><b>#${o.id} ${esc(o.recipient_name)}</b><b>${baht(o.total)}</b></div>
-      <div class="muted">${esc(o.phone)} · ${esc(o.address)}</div>
-      ${o.order_items.map((i) => `<div>${esc(i.product_name)} × ${i.quantity}</div>`).join('')}
-      ${o.slip_path ? `<button type="button" class="alt" data-slip="${esc(o.slip_path)}">ดูสลิป</button>` : ''}
-      <label>สถานะ<select name="status" ${o.status === 'cancelled' ? 'disabled' : ''}>
-        ${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${v}</option>`).join('')}
-      </select></label>
-      <label>เลขพัสดุ<input name="tracking" value="${esc(o.tracking_number)}"></label>
-      <button>บันทึก</button>
-    </form>`).join('') : '<p>ยังไม่มีออเดอร์</p>';
+  setTab('orders');
+  orders = check(await db.from('orders').select('*, order_items(*)').order('id', { ascending: false }).limit(100));
+  $('#view').innerHTML = `<div class="filters">
+    <input id="search" type="search" placeholder="ค้นหาชื่อหรือเบอร์" value="${esc(query)}">
+    <select id="status" aria-label="สถานะ"><option value="">ทุกสถานะ</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+    </div><div class="table" id="table"></div>`;
+  $('#status').value = status;
+  drawTable();
 }
 
-async function showProducts(edit = {}) {
+async function showProducts() {
+  setTab('products');
   products = check(await db.from('products').select('*').order('id'));
-  $('#view').innerHTML = `
-    <form class="card" data-product="${edit.id || ''}">
-      <b>${edit.id ? 'แก้ไขสินค้า' : 'เพิ่มสินค้า'}</b>
-      <label>ชื่อ<input name="n" required value="${esc(edit.name)}"></label>
-      <label>รายละเอียด<textarea name="d">${esc(edit.description)}</textarea></label>
-      <label>ราคา (บาท)<input name="price" type="number" min="0" step="0.01" required value="${esc(edit.price)}"></label>
-      <label>จำนวนในสต็อก<input name="stock" type="number" min="0" step="1" required value="${esc(edit.stock)}"></label>
-      <label>รูปสินค้า<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
-      <label><input name="active" type="checkbox" ${edit.is_active === false ? '' : 'checked'}> แสดงในหน้าร้าน</label>
-      <div class="row"><button>บันทึกสินค้า</button></div>
-    </form>
-    ${products.map((p) => `<div class="card row">
-      <span>${esc(p.name)} · ${baht(p.price)} · เหลือ ${p.stock}${p.is_active ? '' : ' (ซ่อน)'}</span>
-      <button class="alt" data-edit="${p.id}">แก้ไข</button></div>`).join('')}`;
+  categories = check(await db.from('categories').select('*').order('name'));
+  $('#view').innerHTML = `<div class="filters">
+    <input id="search" type="search" placeholder="ค้นหาสินค้า" value="${esc(query)}">
+    <button data-edit="" style="white-space:nowrap;margin:4px 0 10px">+ เพิ่ม</button>
+    </div><div class="table" id="table"></div>`;
+  drawTable();
+}
+
+function drawTable() {
+  const q = query.toLowerCase();
+  if (current === 'orders') {
+    const list = sorted(orders.filter((o) => (!status || o.status === status) && `${o.recipient_name} ${o.phone}`.toLowerCase().includes(q)));
+    $('#table').innerHTML = `<table>${head([['id', '#'], ['recipient_name', 'ผู้รับ'], ['total', 'ยอด'], ['', 'สถานะ'], ['', '']])}
+      ${list.map((o) => `<tr><td>${o.id}</td><td>${esc(o.recipient_name)}</td><td>${baht(o.total)}</td><td>${STATUS[o.status]}</td>
+        <td><button class="alt" data-order="${o.id}">เปิด</button></td></tr>`).join('') || '<tr><td colspan="5">ไม่มีรายการ</td></tr>'}</table>`;
+  } else {
+    const list = sorted(products.filter((p) => p.name.toLowerCase().includes(q)));
+    $('#table').innerHTML = `<table>${head([['name', 'สินค้า'], ['price', 'ราคา'], ['stock', 'สต็อก'], ['', 'แสดง'], ['', '']])}
+      ${list.map((p) => `<tr><td>${esc(p.name)}</td><td>${baht(p.price)}</td><td>${p.stock}</td>
+        <td><label class="switch"><input type="checkbox" data-active="${p.id}" ${p.is_active ? 'checked' : ''} aria-label="แสดงในหน้าร้าน"></label></td>
+        <td><button class="alt" data-edit="${p.id}">แก้ไข</button></td></tr>`).join('') || '<tr><td colspan="5">ไม่มีรายการ</td></tr>'}</table>`;
+  }
+}
+
+function openOrder(id) {
+  const o = orders.find((x) => x.id == id);
+  modal(`<form data-order-form="${o.id}">
+    <h3>ออเดอร์ #${o.id} · ${baht(o.total)}</h3>
+    <div>${esc(o.recipient_name)} · ${esc(o.phone)}</div><div class="muted">${esc(o.address)}</div>
+    ${o.order_items.map((i) => `<div>${esc(i.product_name)} × ${i.quantity}</div>`).join('')}
+    ${o.slip_path ? `<p><button type="button" class="alt" data-slip="${esc(o.slip_path)}">ดูสลิป</button></p>` : ''}
+    <label>สถานะ<select name="status" ${o.status === 'cancelled' ? 'disabled' : ''}>
+      ${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${v}</option>`).join('')}
+    </select></label>
+    <label>เลขพัสดุ<input name="tracking" value="${esc(o.tracking_number)}"></label>
+    <button>บันทึก</button></form>`);
+}
+
+function openProduct(id) {
+  const p = products.find((x) => x.id == id) || {};
+  modal(`<form data-product="${p.id || ''}">
+    <h3>${p.id ? 'แก้ไขสินค้า' : 'เพิ่มสินค้า'}</h3>
+    <label>ชื่อ<input name="n" required value="${esc(p.name)}"></label>
+    <label>รายละเอียด<textarea name="d">${esc(p.description)}</textarea></label>
+    <label>หมวดหมู่<select name="cat"><option value="">ไม่ระบุ</option>${categories.map((c) => `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label>ราคา (บาท)<input name="price" type="number" min="0" step="0.01" required value="${esc(p.price)}"></label>
+    <label>จำนวนในสต็อก<input name="stock" type="number" min="0" step="1" required value="${esc(p.stock)}"></label>
+    <label>รูปสินค้า<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    <label class="switch"><input name="active" type="checkbox" ${p.is_active === false ? '' : 'checked'}> แสดงในหน้าร้าน</label>
+    <p><button>บันทึกสินค้า</button></p></form>`);
+}
+
+async function showCategories() {
+  setTab('categories');
+  categories = check(await db.from('categories').select('*').order('name'));
+  $('#view').innerHTML = `<form class="card" data-category><label>หมวดหมู่ใหม่<input name="n" required></label><button>เพิ่ม</button></form>
+    ${categories.map((c) => `<div class="card row"><span>${esc(c.name)}</span><button class="alt" data-delcat="${c.id}">ลบ</button></div>`).join('')}`;
 }
 
 async function showSettings() {
+  setTab('settings');
   const s = check(await db.from('shop_settings').select('*').single());
   $('#view').innerHTML = `<form class="card" data-settings>
     <label>ค่าส่ง (บาท)<input name="fee" type="number" min="0" step="0.01" required value="${esc(s.shipping_fee)}"></label>
@@ -61,25 +115,54 @@ async function showSettings() {
     <button>บันทึก</button></form>`;
 }
 
+const tabs = { orders: showOrders, products: showProducts, categories: showCategories, settings: showSettings };
+let ready = false;
+
 document.addEventListener('click', async (e) => {
-  const { slip, edit } = e.target.dataset;
+  const t = e.target.closest('button');
+  if (!t || !ready) return;
+  const { tab, sort, order, edit, slip, delcat } = t.dataset;
+  if (tab) tabs[tab]();
+  if (sort) { sortDir = sortKey === sort ? -sortDir : 1; sortKey = sort; drawTable(); }
+  if (order) openOrder(order);
+  if (edit !== undefined) openProduct(edit);
+  if (delcat && confirm('ลบหมวดหมู่นี้?')) {
+    check(await db.from('categories').delete().eq('id', delcat));
+    toast('ลบแล้ว'); showCategories();
+  }
   if (slip) {
     const w = window.open('');
     const data = check(await db.storage.from('slips').createSignedUrl(slip, 60));
     w.location = data.signedUrl;
   }
-  if (edit) { await showProducts(products.find((p) => p.id == edit)); scrollTo(0, 0); }
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'search') { query = e.target.value; drawTable(); }
+});
+
+document.addEventListener('change', async (e) => {
+  if (e.target.id === 'status') { status = e.target.value; drawTable(); }
+  const id = e.target.dataset.active;
+  if (id) {
+    const is_active = e.target.checked;
+    const { error } = await db.from('products').update({ is_active }).eq('id', id);
+    if (error) { e.target.checked = !is_active; toast('บันทึกไม่สำเร็จ: ' + error.message, true); return; }
+    products.find((p) => p.id == id).is_active = is_active;
+    toast(is_active ? 'แสดงสินค้าแล้ว' : 'ซ่อนสินค้าแล้ว');
+  }
 });
 
 document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
-  if (f.dataset.order) {
-    if (f.status.value === 'cancelled' && !f.status.disabled && !confirm('ยกเลิกออเดอร์นี้? เปิดกลับไม่ได้')) return;
-    check(await db.from('orders').update({ status: f.status.value, tracking_number: f.tracking.value || null }).eq('id', f.dataset.order));
-    alert('บันทึกแล้ว'); showOrders();
+  if (f.dataset.orderForm) {
+    const old = orders.find((o) => o.id == f.dataset.orderForm).status;
+    if (f.status.value === 'cancelled' && old !== 'cancelled' && !confirm('ยกเลิกออเดอร์นี้? เปิดกลับไม่ได้')) return;
+    check(await db.from('orders').update({ status: f.status.value, tracking_number: f.tracking.value || null }).eq('id', f.dataset.orderForm));
+    $('#modal').close(); toast('บันทึกแล้ว'); showOrders();
   } else if ('product' in f.dataset) {
-    const row = { name: f.n.value, description: f.d.value, price: f.price.value, stock: f.stock.value, is_active: f.active.checked };
+    const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price: f.price.value, stock: f.stock.value, is_active: f.active.checked };
     const file = f.image.files[0];
     if (file) {
       const path = `${Date.now()}.${file.type.split('/')[1]}`;
@@ -88,10 +171,13 @@ document.addEventListener('submit', async (e) => {
     }
     const id = f.dataset.product;
     check(await (id ? db.from('products').update(row).eq('id', id) : db.from('products').insert(row)));
-    showProducts();
+    $('#modal').close(); toast('บันทึกสินค้าแล้ว'); showProducts();
+  } else if ('category' in f.dataset) {
+    check(await db.from('categories').insert({ name: f.n.value.trim() }));
+    toast('เพิ่มหมวดหมู่แล้ว'); showCategories();
   } else {
     check(await db.from('shop_settings').update({ shipping_fee: f.fee.value, promptpay_id: f.pp.value }).eq('id', true));
-    alert('บันทึกแล้ว');
+    toast('บันทึกแล้ว');
   }
 });
 
@@ -99,9 +185,7 @@ document.addEventListener('submit', async (e) => {
   const session = (await db.auth.getSession()).data.session;
   if (!session) { $('#view').innerHTML = '<button class="line" onclick="login()">เข้าสู่ระบบด้วย LINE</button>'; return; }
   if (!(await db.rpc('am_i_admin')).data) { $('#view').textContent = 'บัญชีนี้ไม่มีสิทธิ์แอดมิน'; return; }
-  $('#bOrders').onclick = showOrders;
-  $('#bProducts').onclick = () => showProducts();
-  $('#bSettings').onclick = showSettings;
+  ready = true;
   showOrders();
 })();
 </script>
