@@ -9,6 +9,25 @@ const STATUS = { pending_payment: 'รอชำระเงิน', verifying: '
 const login = () => db.auth.signInWithOAuth({ provider: 'custom:line', options: { redirectTo: location.origin + location.pathname } });
 const logout = async () => { await db.auth.signOut(); location.reload(); };
 function check({ data, error }) {
-  if (error) { alert('เกิดข้อผิดพลาด: ' + error.message); throw error; }
+  if (error) { toast('เกิดข้อผิดพลาด: ' + error.message, true); throw error; }
   return data;
 }
+function toast(message, bad) {
+  let box = $('#toasts');
+  if (!box) { box = document.createElement('div'); box.id = 'toasts'; box.setAttribute('role', 'status'); }
+  ($('dialog[open]') || document.body).append(box); // ให้เห็นเหนือหน้าต่าง modal
+  const t = document.createElement('div');
+  t.className = 'toast' + (bad ? ' bad' : '');
+  t.textContent = message;
+  box.append(t);
+  setTimeout(() => t.remove(), 3000);
+}
+function modal(html) {
+  const d = $('#modal');
+  d.innerHTML = '<div class="row"><span></span><button type="button" class="alt" data-close aria-label="ปิด">✕</button></div>' + html;
+  if (!d.open) d.showModal();
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-close]') || e.target.id === 'modal') $('#modal').close();
+  document.querySelectorAll('.dropdown[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+});
