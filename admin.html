@@ -20,6 +20,9 @@ const OWNER_ONLY = ['report', 'promos', 'store', 'line', 'system'];
 let role = null, view = 'orders', ready = false;
 let D = { orders: [], products: [], categories: [], customers: [], coupons: [], banners: [], settings: {} };
 let ui = { q: '', key: 'id', dir: -1, status: '' };
+let ordHist = false;
+const ACTIVE = ['pending_payment', 'shipping'];
+const feeLocked = (o) => !(o.status === 'pending_payment' || (o.payment_method === 'cod' && o.status === 'shipping'));
 let T = { cols: [], rows: [], match: () => true };
 const toLocal = (iso) => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 const fromLocal = (v) => (v ? new Date(v).toISOString() : null);
@@ -32,8 +35,8 @@ function setView(name) {
   document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', b.dataset.id === name));
   return views[name]();
 }
-function tableShell(extra = '') {
-  $('#view').innerHTML = `<div class="filters"><input id="search" type="search" placeholder="ค้นหา" value="${esc(ui.q)}" aria-label="ค้นหา">${extra}</div><div class="table" id="table"></div>`;
+function tableShell(extra = '', before = '') {
+  $('#view').innerHTML = `${before}<div class="filters"><input id="search" type="search" placeholder="ค้นหา" value="${esc(ui.q)}" aria-label="ค้นหา">${extra}</div><div class="table" id="table"></div>`;
   drawTable();
 }
 function drawTable() {
@@ -64,14 +67,21 @@ const views = {
   // ---------- 2. คำสั่งซื้อ ----------
   async orders() {
     D.orders = await q(db.from('orders').select('*, order_items(*)').order('id', { ascending: false }).limit(300));
-    T = { rows: D.orders, match: (o, s, u) => (!u.status || o.status === u.status) && `${o.id} ${o.recipient_name} ${o.phone}`.toLowerCase().includes(s), cols: [
+    const isActive = (o) => ACTIVE.includes(o.status);
+    const rows = D.orders.filter((o) => isActive(o) !== ordHist);
+    const nActive = D.orders.filter(isActive).length;
+    const statuses = ordHist ? ['delivered', 'completed', 'cancelled'] : ACTIVE;
+    T = { rows, match: (o, s, u) => (!u.status || o.status === u.status) && `${o.id} ${o.recipient_name} ${o.phone}`.toLowerCase().includes(s), cols: [
       { k: 'id', h: '#', v: (o) => o.id, f: (o) => o.id },
       { k: 'at', h: 'วันที่', v: (o) => new Date(o.created_at).getTime(), f: (o) => fmtDate(o.created_at) },
       { k: 'who', h: 'ผู้รับ', v: (o) => o.recipient_name, f: (o) => esc(o.recipient_name) },
       { k: 'total', h: 'ยอด', v: (o) => Number(o.total), f: (o) => baht(o.total) },
+      { h: 'ชำระ', f: (o) => (o.payment_method === 'cod' ? 'COD' : 'โอน') + (o.payment_method === 'transfer' && o.status === 'pending_payment' ? (o.slip_path ? ' · <b>มีสลิป</b>' : ' · ยังไม่มีสลิป') : '') },
       { k: 'st', h: 'สถานะ', v: (o) => STATUS[o.status], f: (o) => `<span class="pill">${STATUS[o.status]}</span>` },
       { h: '', f: (o) => `<button class="alt" data-act="order" data-id="${o.id}">เปิด</button>` }] };
-    tableShell(`<select id="status" aria-label="สถานะ"><option value="">ทุกสถานะ</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>`);
+    tableShell(`<select id="status" aria-label="สถานะ"><option value="">ทุกสถานะ</option>${statuses.map((k) => `<option value="${k}">${STATUS[k]}</option>`).join('')}</select>`,
+      `<nav class="tabs" role="tablist"><button role="tab" data-act="ohist" data-id="" aria-selected="${!ordHist}">ออเดอร์ที่ต้องดำเนินการ <span class="badge">${nActive}</span></button>
+       <button role="tab" data-act="ohist" data-id="1" aria-selected="${ordHist}">ประวัติ</button></nav>`);
   },
   // ---------- 1. สินค้า ----------
   async products() {
@@ -131,8 +141,9 @@ const views = {
       <label>สีธีม<input name="color" type="color" value="${esc(s.theme_color)}"></label>
       <label>การเรียงสินค้าเริ่มต้น<select name="sort">${[['new', 'มาใหม่'], ['low', 'ราคาต่ำ → สูง'], ['high', 'ราคาสูง → ต่ำ']].map(([k, v]) => `<option value="${k}" ${k === s.default_sort ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label>ข้อความต้อนรับ (ไม่บังคับ)<input name="welcome" maxlength="200" value="${esc(s.welcome_text)}"></label>
-      <label class="switch"><input name="cats" type="checkbox" ${s.show_categories ? 'checked' : ''}> แสดงแถบหมวดหมู่หน้าแรก</label>
-      <label>ค่าส่ง (บาท)<input name="fee" type="number" min="0" step="0.01" required value="${esc(s.shipping_fee)}"></label>
+      <label class="switch"><input name="cats" type="checkbox" ${s.show_categories ? 'checked' : ''}> แสดงแถบหมวดหมู่หน้าแรก</label><br>
+      <label class="switch"><input name="cod" type="checkbox" ${s.cod_enabled ? 'checked' : ''}> เปิดรับเก็บเงินปลายทาง (COD)</label>
+      <label>ค่าส่งเริ่มต้น (บาท) แอดมินแก้รายออเดอร์ได้ ใส่ 0 = ส่งฟรี<input name="fee" type="number" min="0" step="0.01" required value="${esc(s.shipping_fee)}"></label>
       <label>เลขพร้อมเพย์และชื่อบัญชี<input name="pp" maxlength="100" value="${esc(s.promptpay_id)}"></label>
       <button>บันทึก</button></form>
       <form class="card" data-form="banner"><h3>แบนเนอร์หน้าแรก</h3>
@@ -169,14 +180,16 @@ const views = {
 
 // ---------- หน้าต่างย่อย ----------
 function openOrder(id) {
-  const o = D.orders.find((x) => x.id == id);
-  modal(`<form data-form="order" data-id="${o.id}"><h3>ออเดอร์ #${o.id} · ${baht(o.total)}</h3><div class="muted">${fmtDate(o.created_at)}</div>
+  const o = D.orders.find((x) => x.id == id), locked = feeLocked(o);
+  modal(`<form data-form="order" data-id="${o.id}"><h3>ออเดอร์ #${o.id} · ${baht(o.total)}</h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
     <details class="acc" open><summary>สินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${baht(i.unit_price * i.quantity)}</span></div>`).join('')}
-      ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}<div class="row"><span>ค่าส่ง</span><span>${baht(o.shipping_fee)}</span></div></details>
+      ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}</details>
     <details class="acc" open><summary>ผู้ซื้อและที่อยู่จัดส่ง</summary><b>${esc(o.recipient_name)}</b> · ${esc(o.phone)}<br>${esc(o.address)}
       ${o.lat != null ? `<br><a href="${esc(mapLink(o.lat, o.lng))}" target="_blank" rel="noopener">📍 เปิดหมุดใน Google Maps</a>` : ''}</details>
     ${o.slip_path ? `<p><button type="button" class="alt" data-act="slip" data-id="${esc(o.slip_path)}">ดูสลิป</button></p>` : ''}
+    <label>ค่าส่ง (บาท) ใส่ 0 = ส่งฟรี${locked ? ' · แก้ไม่ได้แล้ว' : ' · ลูกค้าจะได้รับแจ้งยอดใหม่ทาง LINE'}<input name="fee" type="number" min="0" step="0.01" value="${esc(o.shipping_fee)}" ${locked ? 'disabled' : ''}></label>
     <label>สถานะ<select name="status" ${o.status === 'cancelled' ? 'disabled' : ''}>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <p class="muted">โอนเงิน: ตรวจสลิปแล้วเปลี่ยนเป็น "กำลังจัดส่ง" · จัดส่งถึงแล้วเปลี่ยนเป็น "จัดส่งสำเร็จ" (ออเดอร์จะย้ายไปประวัติ และลูกค้ากดยืนยันรับสินค้าเพื่อเป็น "สำเร็จ")</p>
     <label>เลขพัสดุ<input name="tracking" maxlength="60" value="${esc(o.tracking_number)}"></label><button>บันทึก</button></form>`);
 }
 function openProduct(id) {
@@ -226,6 +239,7 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-act]'); if (!t || !ready) return;
   const { act, id } = t.dataset;
   if (act === 'tab') setView(id);
+  else if (act === 'ohist') { ordHist = !!id; ui = { q: '', key: 'id', dir: -1, status: '' }; views.orders(); }
   else if (act === 'sort') { ui.dir = ui.key === id ? -ui.dir : 1; ui.key = id; drawTable(); }
   else if (act === 'order') openOrder(id);
   else if (act === 'product') openProduct(id);
@@ -266,8 +280,9 @@ document.addEventListener('submit', async (e) => {
   const button = f.querySelector('button:not([type=button])'); button.disabled = true;
   try {
     if (kind === 'order') {
-      const old = D.orders.find((o) => o.id == id).status;
+      const ord = D.orders.find((o) => o.id == id), old = ord.status;
       if (f.status.value === 'cancelled' && old !== 'cancelled' && !confirm('ยกเลิกออเดอร์นี้? เปิดกลับไม่ได้ และจะคืนสต็อก')) return;
+      if (!f.fee.disabled && Number(f.fee.value) !== Number(ord.shipping_fee)) check(await db.rpc('set_order_shipping', { p_order: Number(id), p_fee: f.fee.value }));
       check(await db.from('orders').update({ status: f.status.value, tracking_number: f.tracking.value || null }).eq('id', id));
       $('#modal').close(); toast('บันทึกแล้ว'); views.orders();
     } else if (kind === 'product') {
@@ -284,7 +299,7 @@ document.addEventListener('submit', async (e) => {
       $('#modal').close(); toast('บันทึกโปรโมชั่นแล้ว'); views.promos();
     } else if (kind === 'settings') {
       check(await db.from('shop_settings').update({ shop_name: f.name.value, theme_color: f.color.value, default_sort: f.sort.value, welcome_text: f.welcome.value || null,
-        show_categories: f.cats.checked, shipping_fee: f.fee.value, promptpay_id: f.pp.value }).eq('id', true));
+        show_categories: f.cats.checked, cod_enabled: f.cod.checked, shipping_fee: f.fee.value, promptpay_id: f.pp.value }).eq('id', true));
       applyTheme(f.color.value); toast('บันทึกแล้ว');
     } else if (kind === 'banner') {
       const file = f.image.files[0];
