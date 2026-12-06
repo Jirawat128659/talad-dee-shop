@@ -9,7 +9,7 @@
 <body>
 <header class="navbar">
   <button class="ghost" data-act="menu" aria-label="เมนู">☰</button>
-  <div class="brand"><span aria-hidden="true">🛍️</span><span id="shopName">ตลาดดี</span></div>
+  <div class="brand"><span id="logo" aria-hidden="true">🛍️</span><span id="shopName">ตลาดดี</span></div>
   <span id="auth"></span>
   <div class="searchrow"><input id="search" type="search" placeholder="🔍 ค้นหาสินค้าที่ต้องการ..." aria-label="ค้นหาสินค้า"></div>
 </header>
@@ -29,19 +29,20 @@
 <script src="common.js"></script>
 <script>
 let user = null, profile = null, role = null, settings = {};
-let products = [], categories = [], banners = [], orders = [];
-let cart = {}, coupon = { code: '', discount: 0, label: '' };
-let page = 'home', cat = null, sort = 'new', query = '', accTab = 'info', ordSort = { k: 'id', dir: -1 };
-let draft = { n: '', p: '', a: '', lat: null, lng: null, pay: 'transfer' };
+let products = [], categories = [], banners = [], welcomes = [], tiers = {}, parts = {}, programs = [], rules = [];
+let orders = [], addresses = [], stampBal = {}, pointsLog = [];
+let cart = {}, coupon = { code: '' }, usePoints = 0, redeem = null, addrId = null, pay = 'transfer';
+let page = 'home', cat = null, sort = 'custom', query = '', accTab = 'info', ordSort = { k: 'id', dir: -1 };
 let ordTab = 'pay';
 const ORD_TABS = { pay: ['ที่ต้องชำระ', ['pending_payment']], ship: ['กำลังจัดส่ง', ['shipping']], done: ['จัดส่งสำเร็จ', ['delivered']], hist: ['ประวัติสั่งซื้อ', ['completed', 'cancelled']] };
-const SORTS = { new: 'มาใหม่', low: 'ราคาต่ำ → สูง', high: 'ราคาสูง → ต่ำ' };
+const SORTS = { custom: 'ร้านแนะนำ', new: 'มาใหม่', low: 'ราคาต่ำ → สูง', high: 'ราคาสูง → ต่ำ' };
+const LABELS = ['บ้าน', 'ที่ทำงาน', 'อื่นๆ'];
 const FAQ = [
-  ['สั่งซื้ออย่างไร', 'เลือกสินค้าใส่ตะกร้า เข้าสู่ระบบด้วย LINE กรอกที่อยู่ (ปักหมุดได้) แล้วกดยืนยันสั่งซื้อ'],
+  ['สั่งซื้ออย่างไร', 'เลือกสินค้าใส่ตะกร้า เข้าสู่ระบบด้วย LINE เลือกที่อยู่จากสมุดที่อยู่ (หรือเพิ่มใหม่ ปักหมุดได้) แล้วกดยืนยันสั่งซื้อ'],
   ['ชำระเงินอย่างไร', 'เลือก "โอนเงิน" แล้วแนบสลิปที่หน้า "คำสั่งซื้อ" ร้านตรวจสลิปแล้วจะจัดส่งให้ หรือเลือก "เก็บเงินปลายทาง" จ่ายเมื่อได้รับสินค้า'],
-  ['ค่าจัดส่ง', 'ร้านอาจปรับค่าส่งตามพื้นที่ (บางพื้นที่ส่งฟรี) เราจะแจ้งยอดใหม่ทาง LINE ก่อนชำระเงิน'],
-  ['ได้รับสินค้าแล้วต้องทำอะไร', 'ที่หน้า "คำสั่งซื้อ" แท็บ "จัดส่งสำเร็จ" กด "ได้รับสินค้าแล้ว" ออเดอร์จะย้ายไปอยู่ในประวัติ'],
-  ['ติดตามพัสดุได้ที่ไหน', 'ดูสถานะและเลขพัสดุที่หน้า "คำสั่งซื้อ" และเราจะแจ้งเตือนทาง LINE เมื่อสถานะเปลี่ยน'],
+  ['ค่าจัดส่ง', 'ร้านอาจกำหนดค่าส่งตามที่อยู่ (บางพื้นที่ส่งฟรี) และอาจปรับก่อนชำระเงิน เราจะแจ้งยอดใหม่ทาง LINE'],
+  ['ได้รับสินค้าแล้วต้องทำอะไร', 'ที่หน้า "คำสั่งซื้อ" แท็บ "จัดส่งสำเร็จ" กด "ได้รับสินค้าแล้ว" หากไม่กด ระบบจะปิดออเดอร์ให้เองหลัง 3 วัน'],
+  ['คะแนนและบัตรสะสม', 'คะแนนและแสตมป์จะได้เมื่อออเดอร์สำเร็จ นำไปใช้เป็นส่วนลดหรือแลกของฟรีได้ที่หน้าตะกร้า'],
   ['ใช้โค้ดส่วนลดอย่างไร', 'กรอกโค้ดที่หน้าตะกร้าแล้วกด "ใช้โค้ด" (ต้องเข้าสู่ระบบก่อน)'],
 ];
 try { cart = JSON.parse(localStorage.getItem('cart')) || {}; } catch {}
@@ -51,25 +52,46 @@ const saveCart = () => {
   const n = Object.values(cart).reduce((a, b) => a + b, 0);
   $('#count').textContent = n; $('#count').hidden = !n;
 };
-const sorted = (list) => [...list].sort((a, b) => sort === 'low' ? a.price - b.price : sort === 'high' ? b.price - a.price : b.id - a.id);
+// ราคาตามจำนวน: ใช้แพ็กใหญ่สุดก่อน ที่เหลือคิดราคาปกติ (ต้องตรงกับฐานข้อมูล)
+function lineTotal(p, qty) {
+  let rem = qty, tot = 0;
+  for (const t of [...(tiers[p.id] || [])].sort((a, b) => b.min_qty - a.min_qty)) { tot += Math.floor(rem / t.min_qty) * Number(t.price); rem %= t.min_qty; }
+  return tot + rem * Number(p.price);
+}
+const tierText = (p) => (tiers[p.id] || []).map((t) => `${t.min_qty} ชิ้น ${baht(t.price)}`).join(' · ');
+const sorted = (list) => [...list].sort((a, b) => sort === 'low' ? a.price - b.price : sort === 'high' ? b.price - a.price : sort === 'new' ? b.id - a.id : (a.sort_order - b.sort_order) || (a.id - b.id));
 const addBtn = (p) => `<button data-act="add" data-id="${p.id}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'สินค้าหมด' : '🛒 เพิ่มใส่ตะกร้า'}</button>`;
 const pic = (p) => p.image_url && safeUrl(p.image_url)
   ? `<img class="pic" data-act="view" data-id="${p.id}" src="${esc(safeUrl(p.image_url))}" alt="${esc(p.name)}" loading="lazy">`
-  : `<div class="pic" data-act="view" data-id="${p.id}">🛍️</div>`;
-const card = (p) => `<div class="card">${pic(p)}<b>${esc(p.name)}</b><span class="price">${baht(p.price)}</span>${p.stock > 0 && p.stock <= 5 ? `<span class="muted">เหลือ ${p.stock} ชิ้น</span>` : ''}${addBtn(p)}</div>`;
+  : `<div class="pic" data-act="view" data-id="${p.id}">${p.kind === 'bundle' ? '🎁' : '🛍️'}</div>`;
+const card = (p) => `<div class="card">${pic(p)}<b>${esc(p.name)}</b>
+  <span>${p.kind === 'bundle' ? '<span class="pill">ชุดสุดคุ้ม</span> ' : ''}${tiers[p.id]?.length ? '<span class="pill">ซื้อเยอะถูกกว่า</span>' : ''}</span>
+  <span class="price">${baht(p.price)}</span>${p.stock > 0 && p.stock <= 5 ? `<span class="muted">เหลือ ${p.stock} ชิ้น</span>` : ''}${addBtn(p)}</div>`;
 const grid = (list) => list.length ? `<div class="grid">${list.map(card).join('')}</div>` : '<p class="center muted">ยังไม่มีสินค้า</p>';
 const avatar = (cls = '') => profile?.picture_url && safeUrl(profile.picture_url)
   ? `<img class="avatar ${cls}" src="${esc(safeUrl(profile.picture_url))}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar ${cls}">👤</span>`;
+const needLogin = () => '<p class="center">เข้าสู่ระบบด้วย LINE เพื่อใช้งานส่วนนี้</p><p class="center"><button class="line" data-act="login">เข้าสู่ระบบด้วย LINE</button></p>';
+const feeFor = (a) => (a && a.shipping_fee != null ? Number(a.shipping_fee) : Number(settings.shipping_fee || 0));
+const pname = (id) => products.find((p) => p.id == id)?.name || `สินค้า #${id}`;
 
 // ---------- โหลดข้อมูล ----------
 async function loadShop() {
-  [settings, products, categories, banners] = await Promise.all([
-    db.from('shop_settings').select('*').single(), db.from('products').select('*').eq('is_active', true).order('id', { ascending: false }),
+  const r = await Promise.all([
+    db.from('shop_settings').select('*').single(), db.from('products').select('*').eq('is_active', true),
     db.from('categories').select('*').order('sort_order').order('name'), db.from('banners').select('*').eq('is_active', true).order('sort_order').order('id'),
+    db.from('welcome_messages').select('*').eq('is_active', true).order('sort_order').order('id'),
+    db.from('product_tiers').select('*'), db.from('bundle_items').select('*'),
+    db.from('stamp_programs').select('*').eq('is_active', true).order('id'), db.from('stamp_rules').select('*'),
   ].map(async (q) => check(await q)));
-  sort = settings.default_sort || 'new';
+  [settings, products, categories, banners, welcomes] = r;
+  tiers = {}; r[5].forEach((t) => (tiers[t.product_id] ||= []).push(t));
+  parts = {}; r[6].forEach((b) => (parts[b.bundle_id] ||= []).push(b));
+  programs = r[7]; rules = r[8];
+  if (sort === 'custom' || !SORTS[sort]) sort = SORTS[settings.default_sort] ? settings.default_sort : 'custom';
   applyTheme(settings.theme_color);
   $('#shopName').textContent = settings.shop_name; document.title = settings.shop_name;
+  const lg = safeUrl(settings.logo_url);
+  $('#logo').innerHTML = lg ? `<img class="logo" src="${esc(lg)}" alt="">` : '🛍️';
   for (const id of Object.keys(cart)) {
     const p = products.find((x) => x.id == id);
     if (!p || p.stock < 1) delete cart[id]; else cart[id] = Math.min(cart[id], p.stock);
@@ -80,10 +102,21 @@ async function loadMe() {
   await db.rpc('sync_my_profile');
   profile = check(await db.from('profiles').select('*').eq('id', user.id).single());
   role = (await db.rpc('my_role')).data;
-  draft = { ...draft, n: profile.display_name || '', p: profile.phone || '', a: profile.address || '', lat: profile.lat, lng: profile.lng };
+  await loadAddresses();
+}
+async function loadAddresses() {
+  addresses = check(await db.from('addresses').select('*').eq('user_id', user.id).order('is_default', { ascending: false }).order('id'));
+  if (!addresses.some((a) => a.id === addrId)) addrId = addresses[0]?.id ?? null;
 }
 async function loadOrders() {
   orders = user ? check(await db.from('orders').select('*, order_items(*)').eq('user_id', user.id).order('id', { ascending: false })) : [];
+}
+async function loadLoyalty() {
+  if (!user) return;
+  const [s, p, me] = await Promise.all([db.from('stamp_ledger').select('program_id,delta'), db.from('points_ledger').select('*').order('id', { ascending: false }).limit(30),
+    db.from('profiles').select('points_balance,notify_line').eq('id', user.id).single()].map(async (q) => check(await q)));
+  stampBal = {}; s.forEach((x) => (stampBal[x.program_id] = (stampBal[x.program_id] || 0) + x.delta));
+  pointsLog = p; profile = { ...profile, ...me };
 }
 
 // ---------- หน้าต่าง ๆ ----------
@@ -95,40 +128,49 @@ function drawAuth() {
       ${role ? '<a class="btn alt" href="admin.html">หลังร้าน</a>' : ''}
       <button class="danger" data-act="logout">ออกจากระบบ</button></div></details>`
     : '<button data-act="login">เข้าสู่ระบบ</button>';
-  $('#auth .avatar')?.classList.remove('big');
 }
 function drawSide() {
-  $('#side').innerHTML = `<h3>${esc(settings.shop_name)}</h3><p class="muted">หมวดหมู่</p>` +
+  const menu = (id, icon, text) => `<button class="alt" data-act="go" data-id="${id}">${icon} ${text}</button>`;
+  $('#side').innerHTML = `<h3>${esc(settings.shop_name)}</h3>
+    <p class="muted">เมนูของฉัน</p>${menu('coupons', '🎟️', 'คูปองส่วนลด')}${programs.length ? menu('stamps', '🎯', 'บัตรสะสม') : ''}${settings.points_enabled ? menu('points', '⭐', 'คะแนนสะสม') : ''}${menu('addresses', '📒', 'สมุดที่อยู่')}
+    <p class="muted">หมวดหมู่</p>` +
     [{ id: '', name: 'ทั้งหมด', icon: '👜' }, ...categories].map((c) => `<button class="alt" data-act="cat" data-id="${c.id}">${esc(c.icon || '🏷️')} ${esc(c.name)}</button>`).join('') +
-    '<p class="muted">ช่วยเหลือ</p><button class="alt" data-act="acctab" data-id="help">❓ วิธีสั่งซื้อ</button>';
+    `<p class="muted">ช่วยเหลือ</p><button class="alt" data-act="acctab" data-id="help">❓ วิธีสั่งซื้อ</button>`;
 }
+const catIcon = (c) => safeUrl(c.image_url) ? `<img class="caticon" src="${esc(safeUrl(c.image_url))}" alt="" loading="lazy">` : `<span>${esc(c.icon || '🏷️')}</span>`;
 function slides() {
   if (banners.length) return banners.map((b) => `<div class="slide" ${b.image_url && safeUrl(b.image_url) ? `data-bg="${esc(safeUrl(b.image_url))}"` : ''}><b>${esc(b.title)}</b>${esc(b.subtitle)}</div>`).join('');
-  return `<div class="slide"><b>ยินดีต้อนรับสู่ ${esc(settings.shop_name)}</b>ช้อปง่าย ได้ของดี ราคาถูก</div><div class="slide"><b>สั่งง่ายด้วย LINE</b>เข้าสู่ระบบแล้วสั่งซื้อได้ทันที</div>`;
+  return `<div class="slide"><b>ยินดีต้อนรับสู่ ${esc(settings.shop_name)}</b>ช้อปง่าย ได้ของดี ราคาถูก</div>`;
 }
-function setupCarousel() {
-  const c = $('#carousel'); if (!c) return;
-  c.querySelectorAll('[data-bg]').forEach((el) => { el.style.backgroundImage = `linear-gradient(#0003,#0006),url(${JSON.stringify(el.dataset.bg)})`; });
-  $('#dots').innerHTML = c.children.length > 1 ? [...c.children].map((_, i) => `<button data-act="slide" data-id="${i}" aria-label="ภาพที่ ${i + 1}"></button>`).join('') : '';
-  c.onscroll = markDot; markDot();
+function welcomeSlides() {
+  const list = welcomes.length ? welcomes : (settings.welcome_text ? [{ text: settings.welcome_text }] : []);
+  if (!list.length) return '';
+  const col = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
+  return `<div class="carousel welcome" id="welcome">${list.map((w) => `<div class="slide wslide" style="color:${col(w.text_color, '#ffffff')};background-color:${col(w.bg_color, 'var(--brand)')}" ${safeUrl(w.image_url) ? `data-bg="${esc(safeUrl(w.image_url))}"` : ''}>${esc(w.text)}</div>`).join('')}</div><div class="dots" id="wdots"></div>`;
 }
-const step = () => $('#carousel').clientWidth + 10;
-const now = () => Math.round($('#carousel').scrollLeft / step()) || 0;
-const markDot = () => [...($('#dots')?.children || [])].forEach((d, i) => d.classList.toggle('on', i === now()));
+function setupCarousel(id, dotsId) {
+  const c = $('#' + id); if (!c) return;
+  c.querySelectorAll('[data-bg]').forEach((el) => { el.style.backgroundImage = `linear-gradient(#0002,#0005),url(${JSON.stringify(el.dataset.bg)})`; });
+  $('#' + dotsId).innerHTML = c.children.length > 1 ? [...c.children].map((_, i) => `<button data-act="slide" data-id="${i}" data-for="${id}" aria-label="ภาพที่ ${i + 1}"></button>`).join('') : '';
+  const mark = () => [...($('#' + dotsId)?.children || [])].forEach((d, i) => d.classList.toggle('on', i === cur(c)));
+  c.onscroll = mark; mark();
+}
+const step = (c) => c.clientWidth + 10;
+const cur = (c) => Math.round(c.scrollLeft / step(c)) || 0;
 setInterval(() => {
-  const c = $('#carousel');
-  if (c && c.children.length > 1 && !$('#modal').open && !c.matches(':hover')) c.scrollTo({ left: ((now() + 1) % c.children.length) * step(), behavior: 'smooth' });
+  if ($('#modal').open) return;
+  for (const c of document.querySelectorAll('.carousel')) if (c.children.length > 1 && !c.matches(':hover')) c.scrollTo({ left: ((cur(c) + 1) % c.children.length) * step(c), behavior: 'smooth' });
 }, 5000);
 
 const pages = {
   home() {
     const cats = [{ id: '', name: 'ทั้งหมด', icon: '👜' }, ...categories];
-    $('#view').innerHTML = `<div class="carousel" id="carousel">${slides()}</div><div class="dots" id="dots"></div>
-      ${settings.welcome_text ? `<p class="center muted">${esc(settings.welcome_text)}</p>` : ''}
-      ${settings.show_categories && categories.length ? `<div class="cats">${cats.map((c) => `<button class="cat" data-act="cat" data-id="${c.id}"><span>${esc(c.icon || '🏷️')}</span>${esc(c.name)}</button>`).join('')}</div>` : ''}
+    const feat = products.filter((p) => p.is_featured);
+    $('#view').innerHTML = `${welcomeSlides()}<div class="carousel" id="carousel">${slides()}</div><div class="dots" id="dots"></div>
+      ${settings.show_categories && categories.length ? `<div class="cats">${cats.map((c) => `<button class="cat" data-act="cat" data-id="${c.id}">${catIcon(c)}${esc(c.name)}</button>`).join('')}</div>` : ''}
       <div class="row"><h2>🔥 สินค้าแนะนำ</h2><button class="link" data-act="go" data-id="products">ดูทั้งหมด ›</button></div>
-      ${grid(sorted(products).slice(0, 6))}`;
-    setupCarousel();
+      ${grid((feat.length ? sorted(feat) : sorted(products)).slice(0, 8))}`;
+    setupCarousel('carousel', 'dots'); setupCarousel('welcome', 'wdots');
   },
   products() {
     const list = sorted(products.filter((p) => (!cat || p.category_id === cat) && p.name.toLowerCase().includes(query.toLowerCase())));
@@ -141,40 +183,50 @@ const pages = {
   async cart() {
     const lines = products.filter((p) => cart[p.id]);
     if (!lines.length) { $('#view').innerHTML = '<p class="center">🛒 ตะกร้าว่าง</p><p class="center"><button data-act="go" data-id="products">เลือกสินค้า</button></p>'; return; }
-    const sub = lines.reduce((a, p) => a + p.price * cart[p.id], 0);
-    const fee = Number(settings.shipping_fee || 0);
-    coupon.discount = 0; coupon.label = '';
+    const sub = lines.reduce((a, p) => a + lineTotal(p, cart[p.id]), 0);
+    let q = null;
     if (user) {
-      let q = (await db.rpc('quote_order', { p_subtotal: sub, p_code: coupon.code || null })).data;
-      if (q?.invalid) { toast('โค้ดนี้ใช้ไม่ได้', true); coupon.code = ''; q = (await db.rpc('quote_order', { p_subtotal: sub, p_code: null })).data; }
-      if (q) { coupon.discount = Number(q.discount); coupon.label = q.label || ''; }
+      await loadLoyalty();
+      const items = lines.map((p) => ({ product_id: p.id, quantity: cart[p.id] }));
+      q = (await db.rpc('quote_order', { p_items: items, p_code: coupon.code || null, p_points: Number(usePoints) || 0 })).data;
+      if (q?.invalid) { toast('โค้ดนี้ใช้ไม่ได้', true); coupon.code = ''; q = (await db.rpc('quote_order', { p_items: items, p_code: null, p_points: Number(usePoints) || 0 })).data; }
     }
-    const total = sub - coupon.discount + fee;
+    const addr = addresses.find((a) => a.id === addrId);
+    const fee = feeFor(addr);
+    const subtotal = q ? Number(q.subtotal) : sub, disc = q ? Number(q.discount) : 0, pd = q ? Number(q.points_discount) : 0;
+    const total = Math.max(subtotal - disc - pd, 0) + fee;
+    const ready = programs.filter((p) => (stampBal[p.id] || 0) >= p.stamps_needed && products.some((x) => x.id === p.reward_product_id && x.stock > 0));
+    if (redeem && !ready.some((p) => p.id === redeem)) redeem = null;
     $('#view').innerHTML = `<div class="card">${lines.map((p) => `
-      <div class="row"><span>${esc(p.name)} × ${cart[p.id]}</span>
-        <span>${baht(p.price * cart[p.id])} <button class="alt" data-act="dec" data-id="${p.id}" aria-label="ลด">−</button> <button class="alt" data-act="inc" data-id="${p.id}" aria-label="เพิ่ม">+</button></span></div>`).join('')}
+      <div class="row"><span>${esc(p.name)} × ${cart[p.id]}${tiers[p.id]?.length && lineTotal(p, cart[p.id]) < p.price * cart[p.id] ? ' <span class="pill">ราคาพิเศษ</span>' : ''}</span>
+        <span>${baht(lineTotal(p, cart[p.id]))} <button class="alt" data-act="dec" data-id="${p.id}" aria-label="ลด">−</button> <button class="alt" data-act="inc" data-id="${p.id}" aria-label="เพิ่ม">+</button></span></div>`).join('')}
       ${user ? `<div class="row"><input id="couponIn" placeholder="โค้ดส่วนลด" value="${esc(coupon.code)}" maxlength="30" style="flex:1;margin:0"><button class="alt" data-act="coupon">ใช้โค้ด</button></div>` : ''}
-      <div class="row"><span>ราคาสินค้า</span><span>${baht(sub)}</span></div>
-      ${coupon.discount ? `<div class="row"><span>ส่วนลด (${esc(coupon.label)})</span><span>−${baht(coupon.discount)}</span></div>` : ''}
-      <div class="row"><span>ค่าส่ง</span><span>${baht(fee)}</span></div>
+      ${user && settings.points_enabled ? `<div class="row"><span>⭐ ใช้คะแนน (มี ${profile?.points_balance || 0})</span>
+        <span><input id="ptsIn" type="number" min="0" step="1" value="${Number(usePoints) || 0}" style="width:90px;margin:0"> <button class="alt" data-act="pts">ใช้</button></span></div>` : ''}
+      ${user && ready.length ? ready.map((p) => `<label class="switch"><input type="checkbox" data-redeem="${p.id}" ${redeem === p.id ? 'checked' : ''}> 🎯 แลกบัตรสะสม "${esc(p.title)}" รับ ${esc(pname(p.reward_product_id))} ฟรี</label>`).join('<br>') : ''}
+      <div class="row"><span>ราคาสินค้า</span><span>${baht(subtotal)}</span></div>
+      ${disc ? `<div class="row"><span>ส่วนลด (${esc(q.label)})</span><span>−${baht(disc)}</span></div>` : ''}
+      ${pd ? `<div class="row"><span>ส่วนลดจากคะแนน (${q.points_used} คะแนน)</span><span>−${baht(pd)}</span></div>` : ''}
+      <div class="row"><span>ค่าส่ง${addr ? ` (${esc(addr.label || 'ที่อยู่')})` : ''}</span><span>${fee ? baht(fee) : 'ส่งฟรี'}</span></div>
       <div class="row"><b>รวม</b><b class="price">${baht(total)}</b></div>
-      <p class="muted">ร้านอาจปรับค่าส่งตามพื้นที่ (บางพื้นที่ส่งฟรี) และจะแจ้งยอดใหม่ทาง LINE</p></div>
-      ${user ? `<form class="card" id="checkout"><h3>ที่อยู่จัดส่ง</h3>${addressFields()}
+      <p class="muted">ร้านอาจปรับค่าส่งตามพื้นที่ และจะแจ้งยอดใหม่ทาง LINE</p></div>
+      ${user ? `<form class="card" id="checkout"><div class="row"><h3>ที่อยู่จัดส่ง</h3><button type="button" class="alt" data-act="addr" data-id="new">＋ เพิ่มที่อยู่</button></div>
+        ${addresses.length ? addresses.map((a) => `<label class="addr"><input type="radio" name="addr" value="${a.id}" ${a.id === addrId ? 'checked' : ''}>
+          <span><b>${esc(a.label || 'ที่อยู่')}</b> · ${esc(a.recipient_name)} · ${esc(a.phone)}<br><span class="muted">${esc(a.address)}</span></span></label>`).join('') : '<p class="muted">ยังไม่มีที่อยู่ กรุณาเพิ่มที่อยู่จัดส่ง</p>'}
         <h3>วิธีชำระเงิน</h3>
-        <label class="switch"><input type="radio" name="pay" value="transfer" ${draft.pay === 'cod' ? '' : 'checked'}> ${PAYMENT.transfer}</label><br>
-        ${settings.cod_enabled ? `<label class="switch"><input type="radio" name="pay" value="cod" ${draft.pay === 'cod' ? 'checked' : ''}> ${PAYMENT.cod}</label>` : ''}
-        <br><label class="switch"><input type="checkbox" name="save" checked> บันทึกเป็นข้อมูลของฉัน</label>
-        <p><button>ยืนยันสั่งซื้อ · ${baht(total)}</button></p></form>`
+        <label class="switch"><input type="radio" name="pay" value="transfer" ${pay === 'cod' && settings.cod_enabled ? '' : 'checked'}> ${PAYMENT.transfer}</label><br>
+        ${settings.cod_enabled ? `<label class="switch"><input type="radio" name="pay" value="cod" ${pay === 'cod' ? 'checked' : ''}> ${PAYMENT.cod}</label>` : ''}
+        <p><button ${addr ? '' : 'disabled'}>ยืนยันสั่งซื้อ · ${baht(total)}</button></p></form>`
       : '<p class="center"><button class="line" data-act="login">เข้าสู่ระบบด้วย LINE เพื่อสั่งซื้อ</button></p>'}`;
   },
   async orders() {
-    if (!user) { $('#view').innerHTML = '<p class="center"><button class="line" data-act="login">เข้าสู่ระบบด้วย LINE</button></p>'; return; }
+    if (!user) { $('#view').innerHTML = needLogin(); return; }
     await loadOrders();
     const val = { id: (o) => o.id, created_at: (o) => o.created_at, total: (o) => Number(o.total), status: (o) => STATUS[o.status] };
     const inTab = (k) => orders.filter((o) => ORD_TABS[k][1].includes(o.status));
     const list = inTab(ordTab).sort((a, b) => ordSort.dir * (val[ordSort.k](a) > val[ordSort.k](b) ? 1 : -1));
     const th = (k, h) => `<th><button data-act="osort" data-id="${k}">${h}${ordSort.k === k ? (ordSort.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`;
-    const note = { pay: 'โอนเงินแล้วแนบสลิปที่รายการ ร้านตรวจสลิปแล้วจะเริ่มจัดส่ง', ship: 'ร้านกำลังจัดส่งสินค้าให้คุณ', done: 'ได้รับสินค้าแล้ว? กดเปิดรายการแล้วกด "ได้รับสินค้าแล้ว"', hist: '' }[ordTab];
+    const note = { pay: 'โอนเงินแล้วแนบสลิปที่รายการ ร้านตรวจสลิปแล้วจะเริ่มจัดส่ง', ship: 'ร้านกำลังจัดส่งสินค้าให้คุณ', done: 'ได้รับสินค้าแล้ว? กดเปิดรายการแล้วกด "ได้รับสินค้าแล้ว" (ไม่กดก็ได้ ระบบปิดออเดอร์ให้เองหลัง 3 วัน)', hist: '' }[ordTab];
     $('#view').innerHTML = `<nav class="tabs" role="tablist">${Object.entries(ORD_TABS).map(([k, [name]]) => {
         const n = inTab(k).length;
         return `<button role="tab" data-act="otab" data-id="${k}" aria-selected="${k === ordTab}">${name}${n && k !== 'hist' ? ` <span class="badge">${n}</span>` : ''}</button>`; }).join('')}</nav>
@@ -183,31 +235,70 @@ const pages = {
       ${list.map((o) => `<tr data-act="order" data-id="${o.id}"><td>#${o.id}</td><td>${fmtDate(o.created_at)}</td><td>${baht(o.total)}</td><td><span class="pill">${STATUS[o.status]}</span>${o.payment_method === 'cod' ? ' <span class="muted">COD</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="center muted">ไม่มีรายการในหมวดนี้</p>'}`;
   },
+  async coupons() {
+    const list = check(await db.rpc('public_coupons'));
+    $('#view').innerHTML = `<h2>🎟️ คูปองส่วนลด</h2>` + (list.length ? list.map((c) => `<div class="card coupon"><div><b>${esc(c.title)}</b><br>
+      <span class="price">${c.kind === 'percent' ? `ลด ${Number(c.value)}%` : `ลด ${baht(c.value)}`}</span>
+      <div class="muted">${Number(c.min_total) ? `ขั้นต่ำ ${baht(c.min_total)}` : 'ไม่มีขั้นต่ำ'}${c.max_discount ? ` · ลดสูงสุด ${baht(c.max_discount)}` : ''}${c.ends_at ? ` · ถึง ${fmtDate(c.ends_at)}` : ''}</div></div>
+      ${c.code ? `<button data-act="usecode" data-id="${esc(c.code)}">ใช้โค้ด ${esc(c.code)}</button>` : '<span class="pill">ลดอัตโนมัติ</span>'}</div>`).join('') : '<p class="center muted">ตอนนี้ยังไม่มีคูปอง</p>');
+  },
+  async stamps() {
+    if (!user) { $('#view').innerHTML = needLogin(); return; }
+    await loadLoyalty();
+    $('#view').innerHTML = `<h2>🎯 บัตรสะสม</h2>` + (programs.length ? programs.map((p) => {
+      const bal = stampBal[p.id] || 0, need = p.stamps_needed, full = bal >= need;
+      const rs = rules.filter((r) => r.program_id === p.id).map((r) => r.product_id ? `ซื้อ ${esc(pname(r.product_id))} ทุก ${r.per_qty} ชิ้น รับ ${r.stamps} ดวง` : `ทุก ${baht(r.per_baht)} รับ ${r.stamps} ดวง`);
+      return `<div class="card">${safeUrl(p.image_url) ? `<img class="hero" src="${esc(safeUrl(p.image_url))}" alt="">` : ''}<b>${esc(p.title)}</b>
+        <div class="stamps">${Array.from({ length: need }, (_, i) => `<span class="${i < bal ? 'on' : ''}">${i < bal ? '★' : i + 1}</span>`).join('')}</div>
+        <div class="row"><span>สะสมแล้ว <b>${bal}</b> / ${need} ดวง</span>${full ? '<span class="pill">แลกได้แล้ว!</span>' : ''}</div>
+        <div class="muted">รางวัล: ${esc(pname(p.reward_product_id))} ฟรี 1 ชิ้น</div>
+        ${rs.length ? `<div class="muted">${rs.join('<br>')}</div>` : ''}
+        ${full ? '<p><button data-act="go" data-id="cart">ไปแลกที่ตะกร้า</button></p>' : ''}</div>`;
+    }).join('') : '<p class="center muted">ยังไม่มีบัตรสะสม</p>') + '<p class="muted">แสตมป์จะเพิ่มเมื่อออเดอร์สำเร็จ</p>';
+  },
+  async points() {
+    if (!user) { $('#view').innerHTML = needLogin(); return; }
+    await loadLoyalty();
+    const REASON = { earn: 'ได้รับจากออเดอร์', redeem: 'ใช้เป็นส่วนลด', reverse: 'คืนจากการยกเลิก', adjust: 'ร้านปรับให้' };
+    $('#view').innerHTML = `<h2>⭐ คะแนนสะสม</h2><div class="card center"><div class="muted">คะแนนของคุณ</div><b class="price" style="font-size:2.2rem">${profile.points_balance || 0}</b></div>
+      ${settings.points_enabled ? `<p class="muted">ทุก ${baht(settings.points_earn_baht)} ได้ 1 คะแนน · 1 คะแนน = ส่วนลด ${baht(settings.points_baht_value)} (ใช้ได้สูงสุด ${settings.points_max_percent}% ของยอดสินค้า) · คะแนนเข้าเมื่อออเดอร์สำเร็จ</p>` : '<p class="muted">ร้านยังไม่เปิดระบบคะแนน</p>'}
+      ${pointsLog.length ? `<div class="table"><table><thead><tr><th>วันที่</th><th>รายการ</th><th>คะแนน</th></tr></thead><tbody>${pointsLog.map((l) =>
+        `<tr><td>${fmtDate(l.created_at)}</td><td>${REASON[l.reason] || esc(l.reason)}${l.order_id ? ` #${l.order_id}` : ''}</td><td>${l.delta > 0 ? '+' : ''}${l.delta}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  },
+  async addresses() {
+    if (!user) { $('#view').innerHTML = needLogin(); return; }
+    await loadAddresses();
+    $('#view').innerHTML = `<div class="row"><h2>📒 สมุดที่อยู่</h2><button data-act="addr" data-id="new">＋ เพิ่มที่อยู่</button></div>` + (addresses.length ? addresses.map((a) => `<div class="card">
+      <div class="row"><b>${esc(a.label || 'ที่อยู่')}</b>${a.is_default ? '<span class="pill">ค่าเริ่มต้น</span>' : `<button class="alt" data-act="defaddr" data-id="${a.id}">ตั้งเป็นค่าเริ่มต้น</button>`}</div>
+      ${esc(a.recipient_name)} · ${esc(a.phone)}<br>${esc(a.address)}
+      ${a.lat != null ? `<br><a href="${esc(mapLink(a.lat, a.lng))}" target="_blank" rel="noopener">📍 ดูหมุดบนแผนที่</a>` : ''}
+      <div class="muted">ค่าส่ง: ${a.shipping_fee != null ? (Number(a.shipping_fee) ? baht(a.shipping_fee) : 'ส่งฟรี') : 'ตามอัตราปกติของร้าน'}</div>
+      <div class="row"><button class="alt" data-act="addr" data-id="${a.id}">แก้ไข</button><button class="danger" data-act="deladdr" data-id="${a.id}">ลบ</button></div></div>`).join('')
+      : '<p class="center muted">ยังไม่มีที่อยู่ กด "เพิ่มที่อยู่" ได้เลย</p>');
+  },
   async account() {
-    if (!user) { $('#view').innerHTML = '<p class="center">เข้าสู่ระบบด้วย LINE เพื่อดูข้อมูลสมาชิก</p><p class="center"><button class="line" data-act="login">เข้าสู่ระบบด้วย LINE</button></p>'; return; }
-    await loadOrders();
+    if (!user) { $('#view').innerHTML = needLogin(); return; }
+    await Promise.all([loadOrders(), loadLoyalty()]);
     const valid = orders.filter((o) => o.status !== 'cancelled');
     const spent = valid.reduce((a, o) => a + Number(o.total), 0);
     const bought = new Map();
-    valid.forEach((o) => o.order_items.forEach((i) => { const b = bought.get(i.product_name) || { qty: 0, times: 0 }; b.qty += i.quantity; b.times++; bought.set(i.product_name, b); }));
+    valid.forEach((o) => o.order_items.forEach((i) => { if (i.is_reward) return; const b = bought.get(i.product_name) || { qty: 0, times: 0 }; b.qty += i.quantity; b.times++; bought.set(i.product_name, b); }));
     const tabs = { info: 'ข้อมูลของฉัน', history: 'สินค้าที่เคยสั่ง', help: 'ช่วยเหลือ' };
     const body = {
-      info: `<form class="card" id="profile">${addressFields()}<button>บันทึกข้อมูล</button></form>`,
+      info: `<form class="card" id="profile"><label>ชื่อ<input name="n" required maxlength="100" value="${esc(profile.display_name || '')}"></label>
+        <label>เบอร์โทร<input name="p" type="tel" maxlength="30" value="${esc(profile.phone || '')}"></label><button>บันทึกข้อมูล</button></form>
+        <div class="card"><label class="switch"><input type="checkbox" id="notifyLine" ${profile.notify_line ? 'checked' : ''}> รับแจ้งเตือนสถานะออเดอร์ทาง LINE</label>
+          ${settings.notify_customers ? '' : '<p class="muted">ขณะนี้ร้านปิดการแจ้งเตือนลูกค้าชั่วคราว</p>'}</div>
+        <div class="card row"><span>📒 สมุดที่อยู่ (${addresses.length})</span><button class="alt" data-act="go" data-id="addresses">จัดการที่อยู่</button></div>`,
       history: bought.size ? [...bought].map(([n, b]) => `<details class="acc"><summary>${esc(n)} · ${b.qty} ชิ้น</summary>สั่งไปแล้ว ${b.times} ครั้ง</details>`).join('') : '<p class="center muted">ยังไม่เคยสั่งสินค้า</p>',
       help: FAQ.map(([q, a]) => `<details class="acc"><summary>${q}</summary>${esc(a)}</details>`).join(''),
     }[accTab];
     $('#view').innerHTML = `<div class="card row">${avatar('big')}<div style="flex:1"><b>${esc(profile.display_name || 'สมาชิก')}</b><div class="muted">สมาชิกผ่าน LINE</div></div></div>
-      <div class="stat"><div class="card"><b>${valid.length}</b>ครั้งที่สั่งซื้อ</div><div class="card"><b>${baht(spent)}</b>ยอดรวมที่สั่ง</div></div>
+      <div class="stat"><div class="card"><b>${valid.length}</b>ครั้งที่สั่งซื้อ</div><div class="card"><b>${baht(spent)}</b>ยอดรวมที่สั่ง</div>
+        ${settings.points_enabled ? `<div class="card" data-act="go" data-id="points"><b>${profile.points_balance || 0}</b>คะแนน</div>` : ''}</div>
       <nav class="tabs" role="tablist">${Object.entries(tabs).map(([k, v]) => `<button role="tab" data-act="acctab" data-id="${k}" aria-selected="${k === accTab}">${v}</button>`).join('')}</nav>${body}`;
   },
 };
-function addressFields() {
-  return `<label>ชื่อ<input name="n" required maxlength="100" value="${esc(draft.n)}"></label>
-    <label>เบอร์โทร<input name="p" type="tel" required maxlength="30" value="${esc(draft.p)}"></label>
-    <label>ที่อยู่<textarea name="a" required maxlength="500" rows="3">${esc(draft.a)}</textarea></label>
-    <div class="row"><button type="button" class="alt" data-act="pin">📍 ปักหมุดบนแผนที่</button>
-      <span class="muted">${draft.lat != null ? `✅ ปักหมุดแล้ว · <a href="${esc(mapLink(draft.lat, draft.lng))}" target="_blank" rel="noopener">ดูแผนที่</a>` : 'ยังไม่ได้ปักหมุด (ไม่บังคับ)'}</span></div>`;
-}
 
 function render() {
   document.querySelectorAll('.bottom button').forEach((b) => { if (b.dataset.id === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -218,27 +309,70 @@ function side(open) { $('#side').classList.toggle('open', open); $('#backdrop').
 
 function showProduct(id) {
   const p = products.find((x) => x.id == id); if (!p) return;
+  const comp = (parts[p.id] || []).map((b) => `${esc(pname(b.product_id))} × ${b.quantity}`);
   modal(`${p.image_url && safeUrl(p.image_url) ? `<img class="hero" src="${esc(safeUrl(p.image_url))}" alt="">` : ''}
     <h3>${esc(p.name)}</h3><div class="row"><b class="price">${baht(p.price)}</b><span class="muted">เหลือ ${p.stock} ชิ้น</span></div>
+    ${tiers[p.id]?.length ? `<p class="pill">ราคาพิเศษ: ${esc(tierText(p))}</p>` : ''}
+    ${comp.length ? `<details class="acc" open><summary>🎁 สินค้าในชุด</summary>${comp.join('<br>')}</details>` : ''}
     <details class="acc" open><summary>รายละเอียด</summary>${esc(p.description || 'ไม่มีรายละเอียดเพิ่มเติม')}</details>
-    <details class="acc"><summary>ค่าจัดส่ง</summary>${baht(settings.shipping_fee || 0)} ต่อออเดอร์</details>${addBtn(p)}`);
+    <details class="acc"><summary>ค่าจัดส่ง</summary>เริ่มต้น ${baht(settings.shipping_fee || 0)} ต่อออเดอร์ (อาจต่างกันตามที่อยู่)</details>${addBtn(p)}`);
 }
 function showOrder(id) {
   const o = orders.find((x) => x.id == id); if (!o) return;
-  const pay = o.status === 'pending_payment' && o.payment_method === 'transfer';
+  const payNow = o.status === 'pending_payment' && o.payment_method === 'transfer';
   modal(`<h3>ออเดอร์ #${o.id} <span class="pill">${STATUS[o.status]}</span></h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
-    <details class="acc" open><summary>รายการสินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${baht(i.unit_price * i.quantity)}</span></div>`).join('')}
+    <details class="acc" open><summary>รายการสินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${i.is_reward ? 'ฟรี' : baht(i.line_total)}</span></div>`).join('')}
       ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}
+      ${Number(o.points_discount) ? `<div class="row"><span>ส่วนลดจากคะแนน (${o.points_used})</span><span>−${baht(o.points_discount)}</span></div>` : ''}
       <div class="row"><span>ค่าส่ง</span><span>${Number(o.shipping_fee) ? baht(o.shipping_fee) : 'ส่งฟรี'}</span></div><div class="row"><b>รวม</b><b class="price">${baht(o.total)}</b></div>
       ${o.payment_method === 'cod' && o.status !== 'cancelled' ? `<p class="muted">ชำระ ${baht(o.total)} กับพนักงานส่งของเมื่อรับสินค้า</p>` : ''}</details>
     <details class="acc"><summary>ที่อยู่จัดส่ง</summary>${esc(o.recipient_name)} · ${esc(o.phone)}<br>${esc(o.address)}
       ${o.lat != null ? `<br><a href="${esc(mapLink(o.lat, o.lng))}" target="_blank" rel="noopener">📍 ดูหมุดบนแผนที่</a>` : ''}
       ${o.tracking_number ? `<br>เลขพัสดุ: <b>${esc(o.tracking_number)}</b>` : ''}</details>
-    ${pay ? `<details class="acc" open><summary>ชำระเงิน</summary>
+    ${payNow ? `<details class="acc" open><summary>ชำระเงิน</summary>
       <p>โอนพร้อมเพย์: <b>${esc(settings.promptpay_id || 'ร้านยังไม่ได้ตั้งค่า กรุณาติดต่อร้าน')}</b> ยอด <b>${baht(o.total)}</b></p>
       ${o.slip_path ? '<p>✅ แนบสลิปแล้ว รอร้านตรวจสอบ (แนบใหม่ได้)</p>' : ''}
       <label>แนบสลิป (JPG, PNG ไม่เกิน 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" data-slip="${o.id}"></label></details>` : ''}
-    ${o.status === 'delivered' ? `<p><button data-act="received" data-id="${o.id}">✅ ได้รับสินค้าแล้ว</button></p>` : ''}`);
+    ${o.status === 'delivered' ? `<p><button data-act="received" data-id="${o.id}">✅ ได้รับสินค้าแล้ว</button></p><p class="muted">ไม่กดก็ได้ ระบบจะปิดออเดอร์ให้เองหลังจัดส่งสำเร็จ 3 วัน</p>` : ''}`);
+}
+// ฟอร์มที่อยู่ (เพิ่ม/แก้ไข) พร้อมปักหมุด
+function addrForm(id) {
+  const a = addresses.find((x) => x.id == id) || { label: addresses.length ? 'อื่นๆ' : 'บ้าน', recipient_name: profile?.display_name || '', phone: profile?.phone || '', address: '', lat: null, lng: null };
+  let lat = a.lat, lng = a.lng;
+  modal(`<h3>${a.id ? 'แก้ไขที่อยู่' : 'เพิ่มที่อยู่'}</h3><form id="addrForm">
+    <label>ประเภท<select name="label">${LABELS.map((l) => `<option ${l === a.label ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label>ชื่อผู้รับ<input name="n" required maxlength="100" value="${esc(a.recipient_name)}"></label>
+    <label>เบอร์โทร<input name="p" type="tel" required maxlength="30" value="${esc(a.phone)}"></label>
+    <label>ที่อยู่<textarea name="a" required maxlength="500" rows="3">${esc(a.address)}</textarea></label>
+    <div class="row"><button type="button" class="alt" id="pinBtn">📍 ปักหมุดบนแผนที่</button><span class="muted" id="pinState"></span></div>
+    <p><button>บันทึกที่อยู่</button></p></form>`);
+  const f = $('#addrForm'), state = () => { $('#pinState').textContent = lat != null ? '✅ ปักหมุดแล้ว' : 'ยังไม่ได้ปักหมุด (ไม่บังคับ)'; };
+  state();
+  $('#pinBtn').onclick = () => {
+    const keep = { label: f.label.value, n: f.n.value, p: f.p.value, a: f.a.value };
+    pickLocation({ lat, lng }, async (pos) => {
+      lat = pos.lat; lng = pos.lng;
+      let text = keep.a;
+      if (!text.trim()) { text = ((await reverseGeocode(lat, lng)) || '').slice(0, 500); if (text) toast('เติมที่อยู่จากหมุดให้แล้ว ตรวจสอบและแก้ไขได้'); }
+      addrForm.draft = { ...keep, a: text, lat, lng };
+      addrForm2(a, keep, text, lat, lng);
+    });
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('button:not([type=button])'); btn.disabled = true;
+    const row = { label: f.label.value, recipient_name: f.n.value.trim(), phone: f.p.value.trim(), address: f.a.value.trim(), lat, lng };
+    const res = a.id ? await db.from('addresses').update(row).eq('id', a.id).select().single() : await db.from('addresses').insert({ ...row, user_id: user.id }).select().single();
+    if (res.error) { btn.disabled = false; return toast(friendly(res.error.message), true); }
+    addrId = res.data.id; await loadAddresses(); $('#modal').close(); toast('บันทึกที่อยู่แล้ว'); render();
+  };
+}
+// เปิดฟอร์มใหม่หลังปักหมุดเสร็จ โดยคงค่าที่พิมพ์ไว้
+function addrForm2(a, keep, text, lat, lng) {
+  const tmp = { ...a, label: keep.label, recipient_name: keep.n, phone: keep.p, address: text, lat, lng };
+  const i = addresses.findIndex((x) => x.id === a.id);
+  if (i >= 0) { const old = addresses[i]; addresses[i] = tmp; addrForm(a.id); addresses[i] = old; }
+  else { addresses.push({ ...tmp, id: '__new' }); addrForm('__new'); addresses.pop(); $('#addrForm').dataset.new = '1'; }
 }
 
 // ---------- ตัวจัดการเหตุการณ์ ----------
@@ -253,7 +387,7 @@ document.addEventListener('click', async (e) => {
   else if (act === 'view') showProduct(id);
   else if (act === 'cat') { cat = Number(id) || null; go('products'); }
   else if (act === 'sort') { sort = id; render(); }
-  else if (act === 'slide') $('#carousel').scrollTo({ left: id * step(), behavior: 'smooth' });
+  else if (act === 'slide') { const c = $('#' + t.dataset.for); c.scrollTo({ left: id * step(c), behavior: 'smooth' }); }
   else if (act === 'acctab') { accTab = id; side(false); go('account'); }
   else if (act === 'osort') { ordSort = { k: id, dir: ordSort.k === id ? -ordSort.dir : 1 }; render(); }
   else if (act === 'order') showOrder(id);
@@ -264,57 +398,68 @@ document.addEventListener('click', async (e) => {
     $('#modal').close(); ordTab = 'hist'; toast('ขอบคุณครับ ออเดอร์สำเร็จแล้ว'); render();
   }
   else if (act === 'coupon') { coupon.code = $('#couponIn').value.trim().toUpperCase(); render(); }
+  else if (act === 'usecode') { coupon.code = id; toast(`ใส่โค้ด ${id} ให้แล้ว`); go('cart'); }
+  else if (act === 'pts') { usePoints = Math.max(0, Math.floor(Number($('#ptsIn').value) || 0)); render(); }
   else if (act === 'add' || act === 'inc') {
     const p = products.find((x) => x.id == id);
     if ((cart[p.id] || 0) >= p.stock) toast('สินค้ามีไม่พอ', true);
     else { cart[p.id] = (cart[p.id] || 0) + 1; saveCart(); if (act === 'add') toast('เพิ่มใส่ตะกร้าแล้ว'); }
     if (act === 'inc') render();
   } else if (act === 'dec') { if (--cart[id] < 1) delete cart[id]; saveCart(); render(); }
-  else if (act === 'pin') {
-    pickLocation({ lat: draft.lat, lng: draft.lng }, async (pos) => {
-      draft.lat = pos.lat; draft.lng = pos.lng;
-      if (!draft.a.trim()) {
-        const a = await reverseGeocode(pos.lat, pos.lng);
-        if (a) { draft.a = a.slice(0, 500); toast('เติมที่อยู่จากหมุดให้แล้ว ตรวจสอบและแก้ไขได้'); }
-      }
-      render();
-    });
+  else if (act === 'addr') {
+    if (!user) return login();
+    addrForm(id === 'new' ? null : id);
+  }
+  else if (act === 'defaddr') { check(await db.rpc('set_default_address', { p_id: Number(id) })); await loadAddresses(); render(); }
+  else if (act === 'deladdr') {
+    if (!confirm('ลบที่อยู่นี้?')) return;
+    check(await db.from('addresses').delete().eq('id', id)); await loadAddresses(); toast('ลบแล้ว'); render();
   }
 });
-document.addEventListener('change', (e) => { if (e.target.name === 'pay') draft.pay = e.target.value; });
+document.addEventListener('change', async (e) => {
+  const el = e.target;
+  if (el.name === 'pay') pay = el.value;
+  else if (el.name === 'addr') { addrId = Number(el.value); render(); }
+  else if (el.dataset.redeem) { redeem = el.checked ? Number(el.dataset.redeem) : null; }
+  else if (el.id === 'notifyLine') {
+    const { error } = await db.from('profiles').update({ notify_line: el.checked }).eq('id', user.id);
+    if (error) { el.checked = !el.checked; return toast(friendly(error.message), true); }
+    profile.notify_line = el.checked; toast(el.checked ? 'เปิดการแจ้งเตือนแล้ว' : 'ปิดการแจ้งเตือนแล้ว');
+  }
+  else if (el.dataset.slip && el.files?.[0]) {
+    const id = el.dataset.slip, file = el.files[0];
+    const path = `${user.id}/${id}-${Date.now()}.${file.type.split('/')[1]}`;
+    check(await db.storage.from('slips').upload(path, file));
+    check(await db.rpc('submit_payment_slip', { order_id: Number(id), slip_path: path }));
+    $('#modal').close(); toast('ส่งสลิปแล้ว'); render();
+  }
+});
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'search') { query = e.target.value; if (page === 'products') render(); else go('products'); return; }
-  if (e.target.form && ['checkout', 'profile'].includes(e.target.form.id) && e.target.name in { n: 1, p: 1, a: 1 }) draft[e.target.name] = e.target.value;
+  if (e.target.id === 'search') { query = e.target.value; if (page === 'products') render(); else go('products'); }
 });
 document.addEventListener('submit', async (e) => {
+  const f = e.target;
+  if (f.id === 'addrForm') return; // จัดการเองในฟอร์ม
   e.preventDefault();
-  const f = e.target, button = f.querySelector('button:not([type=button])');
+  const button = f.querySelector('button:not([type=button])');
   button.disabled = true;
   if (f.id === 'profile') {
-    const { error } = await db.from('profiles').update({ display_name: draft.n, phone: draft.p, address: draft.a, lat: draft.lat, lng: draft.lng }).eq('id', user.id);
+    const row = { display_name: f.n.value.trim(), phone: f.p.value.trim() };
+    const { error } = await db.from('profiles').update(row).eq('id', user.id);
     button.disabled = false;
     if (error) return toast(friendly(error.message), true);
-    profile = { ...profile, display_name: draft.n, phone: draft.p, address: draft.a, lat: draft.lat, lng: draft.lng };
+    profile = { ...profile, ...row };
     return toast('บันทึกข้อมูลแล้ว');
   }
   const { error } = await db.rpc('place_order', {
     items: Object.entries(cart).map(([id, q]) => ({ product_id: Number(id), quantity: q })),
-    recipient_name: draft.n, phone: draft.p, address: draft.a, lat: draft.lat, lng: draft.lng, coupon_code: coupon.code || null,
-    payment_method: settings.cod_enabled ? draft.pay : 'transfer',
+    p_address: addrId, coupon_code: coupon.code || null, payment_method: settings.cod_enabled ? pay : 'transfer',
+    use_points: Number(usePoints) || 0, redeem_program: redeem,
   });
   if (error) { button.disabled = false; toast(friendly(error.message), true); return; }
-  if (f.save.checked) await db.from('profiles').update({ display_name: draft.n, phone: draft.p, address: draft.a, lat: draft.lat, lng: draft.lng }).eq('id', user.id);
-  cart = {}; coupon = { code: '', discount: 0, label: '' }; saveCart(); toast('สั่งซื้อสำเร็จ');
-  ordTab = draft.pay === 'cod' && settings.cod_enabled ? 'ship' : 'pay';
+  cart = {}; coupon = { code: '' }; usePoints = 0; redeem = null; saveCart(); toast('สั่งซื้อสำเร็จ');
+  ordTab = pay === 'cod' && settings.cod_enabled ? 'ship' : 'pay';
   await loadShop(); go('orders');
-});
-document.addEventListener('change', async (e) => {
-  const id = e.target.dataset.slip, file = e.target.files?.[0];
-  if (!id || !file) return;
-  const path = `${user.id}/${id}-${Date.now()}.${file.type.split('/')[1]}`;
-  check(await db.storage.from('slips').upload(path, file));
-  check(await db.rpc('submit_payment_slip', { order_id: Number(id), slip_path: path }));
-  $('#modal').close(); toast('ส่งสลิปแล้ว'); render();
 });
 
 (async () => {
