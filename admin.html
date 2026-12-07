@@ -31,6 +31,13 @@ const fromLocal = (v) => (v ? new Date(v).toISOString() : null);
 const num = (v) => (v === '' || v == null ? null : Number(v));
 const thumb = (url, fallback = '🛍️') => safeUrl(url) ? `<img class="avatar" src="${esc(safeUrl(url))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="avatar">${fallback}</span>`;
 const q = async (p) => check(await p);
+async function refreshBadge() {
+  try {
+    const r = await db.from('orders').select('id', { count: 'exact', head: true }).in('status', ACTIVE);
+    const n = r.count || 0, b = document.querySelector('#tabs [data-id=orders]'); if (!b) return;
+    b.innerHTML = `${TABS.orders}${n ? ` <span class="badge">${n}</span>` : ''}`;
+  } catch {}
+}
 const col = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
 // ปุ่มเลื่อนขึ้น/ลง: สลับตำแหน่งกับรายการข้างเคียง แล้วบันทึกลำดับทั้งหมด
 const arrows = (table, i, n, id) => `<span class="nowrap"><button class="alt mini" data-act="move" data-t="${table}" data-id="${id}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="เลื่อนขึ้น">▲</button> <button class="alt mini" data-act="move" data-t="${table}" data-id="${id}" data-d="1" ${i === n - 1 ? 'disabled' : ''} aria-label="เลื่อนลง">▼</button></span>`;
@@ -85,13 +92,13 @@ const views = {
     const rows = D.orders.filter((o) => isActive(o) !== ordHist && !(ordHist && o.cleared_at));
     const nActive = D.orders.filter(isActive).length;
     const statuses = ordHist ? ['delivered', 'completed', 'cancelled'] : ACTIVE;
-    T = { rows, match: (o, s, u) => (!u.status || o.status === u.status) && `${o.id} ${o.recipient_name} ${o.phone}`.toLowerCase().includes(s), cols: [
-      { k: 'id', h: '#', v: (o) => o.id, f: (o) => o.id },
+    T = { rows, match: (o, s, u) => (!u.status || o.status === u.status) && `${o.id} ${o.order_no} ${o.recipient_name} ${o.phone}`.toLowerCase().includes(s), cols: [
+      { k: 'id', h: 'เลขที่', v: (o) => o.id, f: (o) => esc(o.order_no || o.id) },
       { k: 'at', h: 'วันที่', v: (o) => new Date(o.created_at).getTime(), f: (o) => fmtDate(o.created_at) },
       { k: 'who', h: 'ผู้รับ', v: (o) => o.recipient_name, f: (o) => esc(o.recipient_name) },
       { k: 'total', h: 'ยอด', v: (o) => Number(o.total), f: (o) => baht(o.total) },
       { h: 'ชำระ', f: (o) => (o.payment_method === 'cod' ? 'COD' : 'โอน') + (o.payment_method === 'transfer' && o.status === 'pending_payment' ? (o.slip_path ? ' · <b>มีสลิป</b>' : ' · ยังไม่มีสลิป') : '') },
-      { k: 'st', h: 'สถานะ', v: (o) => STATUS[o.status], f: (o) => `<span class="pill">${STATUS[o.status]}</span>` },
+      { k: 'st', h: 'สถานะ', v: (o) => STATUS[o.status], f: (o) => `<span class="pill">${STATUS[o.status]}</span>${o.cancel_requested_at && o.status !== 'cancelled' ? ' <span class="badge">ขอยกเลิก</span>' : ''}` },
       { h: '', f: (o) => `<button class="alt" data-act="order" data-id="${o.id}">เปิด</button>` }] };
     tableShell(`<select id="status" aria-label="สถานะ"><option value="">ทุกสถานะ</option>${statuses.map((k) => `<option value="${k}">${STATUS[k]}</option>`).join('')}</select>`,
       `<nav class="tabs" role="tablist"><button role="tab" data-act="ohist" data-id="" aria-selected="${!ordHist}">ออเดอร์ที่ต้องดำเนินการ <span class="badge">${nActive}</span></button>
@@ -169,8 +176,16 @@ const views = {
       <label class="switch"><input name="cats" type="checkbox" ${s.show_categories ? 'checked' : ''}> แสดงแถบหมวดหมู่หน้าแรก</label><br>
       <label class="switch"><input name="cod" type="checkbox" ${s.cod_enabled ? 'checked' : ''}> เปิดรับเก็บเงินปลายทาง (COD)</label>
       <label>ค่าส่งเริ่มต้น (บาท) ตั้งค่าส่งรายที่อยู่ลูกค้าได้ที่แท็บ "ลูกค้า" · ใส่ 0 = ส่งฟรี<input name="fee" type="number" min="0" step="0.01" required value="${esc(s.shipping_fee)}"></label>
-      <label>เลขพร้อมเพย์และชื่อบัญชี<input name="pp" maxlength="100" value="${esc(s.promptpay_id)}"></label>
       <button>บันทึก</button></form>
+      <form class="card" data-form="payment"><h3>💳 ช่องทางชำระเงิน (แสดงให้ลูกค้าตอนโอน)</h3>
+        <div class="row">${thumb(s.payment_qr_url, '🔳')}<label style="flex:1">รูป QR Code รับเงิน (JPG/PNG ไม่เกิน 5 MB)<input name="qr" type="file" accept="image/jpeg,image/png,image/webp"></label></div>
+        ${s.payment_qr_url ? '<label class="switch"><input name="noqr" type="checkbox"> ลบ QR เดิม</label>' : ''}
+        <label>ชื่อธนาคาร<input name="bank" maxlength="60" value="${esc(s.bank_name)}" placeholder="เช่น กสิกรไทย"></label>
+        <label>เลขที่บัญชี<input name="acc" maxlength="40" value="${esc(s.bank_account)}"></label>
+        <label>ชื่อบัญชี<input name="accname" maxlength="100" value="${esc(s.bank_account_name)}"></label>
+        <label>เลขพร้อมเพย์ (เบอร์โทร/เลขบัตร)<input name="pp" maxlength="100" value="${esc(s.promptpay_id)}"></label>
+        <label>ตัวอักษรนำหน้าเลขออเดอร์ (A-Z 0-9 ไม่เกิน 8 ตัว) เช่น KTK → #KTK071269-0001<input name="prefix" required pattern="[A-Za-z0-9]{1,8}" maxlength="8" value="${esc(s.order_prefix)}"></label>
+        <p class="muted">ลูกค้าเห็นช่องทางที่กรอกไว้ในหน้าออเดอร์ที่รอชำระ ใส่ครบทุกช่องหรือบางช่องก็ได้</p><button>บันทึก</button></form>
       <form class="card" data-form="welcome"><h3>ข้อความต้อนรับ (สไลด์เลื่อนหน้าแรก)</h3>
         <label>ข้อความ<input name="text" required maxlength="200" placeholder="เช่น ยินดีต้อนรับ ลดสูงสุด 50% วันนี้!"></label>
         <div class="filters"><label>สีตัวอักษร<span class="colorbox"><input name="tc" type="color" value="#ffffff"></span></label><label>สีพื้นหลัง<span class="colorbox"><input name="bc" type="color" value="${esc(s.theme_color)}"></span></label></div>
@@ -264,11 +279,11 @@ function playSound(force) {
 let newCount = 0;
 function listenOrders() {
   db.channel('orders-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'orders' }, (p) => {
-    newCount++; playSound(); toast(`🛒 ออเดอร์ใหม่ #${p.new.id} · ${baht(p.new.total)}`);
+    newCount++; refreshBadge(); playSound(); toast(`🛒 ออเดอร์ใหม่ #${p.new.id} · ${baht(p.new.total)}`);
     document.title = `(${newCount}) หลังร้าน`; if (view === 'orders') views.orders();
   }).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders' }, (p) => {
     if (p.new.slip_path && p.new.slip_path !== p.old?.slip_path) { playSound(); toast(`🧾 ออเดอร์ #${p.new.id} แนบสลิปแล้ว`); }
-    if (view === 'orders') views.orders();
+    refreshBadge(); if (view === 'orders') views.orders();
   }).subscribe();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { newCount = 0; document.title = 'หลังร้าน'; } });
@@ -276,7 +291,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { ne
 // ---------- หน้าต่างย่อย ----------
 function openOrder(id) {
   const o = D.orders.find((x) => x.id == id), locked = feeLocked(o);
-  modal(`<form data-form="order" data-id="${o.id}"><h3>ออเดอร์ #${o.id} · ${baht(o.total)}</h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
+  modal(`${o.cancel_requested_at && o.status !== 'cancelled' ? `<div class="card" style="border-color:#e11d48"><b>⚠️ ลูกค้าขอยกเลิกออเดอร์</b><br>เหตุผล: ${esc(o.cancel_reason || '-')}<div class="row"><button type="button" class="danger" data-act="cancelok" data-id="${o.id}">อนุมัติ (ยกเลิก+คืนสต็อก)</button><button type="button" class="alt" data-act="cancelno" data-id="${o.id}">ไม่อนุมัติ</button></div></div>` : ''}
+    ${o.status === 'cancelled' ? `<p class="muted">❎ ยกเลิกโดย${o.cancelled_by === 'customer' ? 'ลูกค้า' : 'ร้าน'}${o.cancel_reason ? ` · เหตุผล: ${esc(o.cancel_reason)}` : ''}</p>` : ''}
+    <form data-form="order" data-id="${o.id}"><h3>ออเดอร์ #${esc(o.order_no || o.id)} · ${baht(o.total)}</h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
     <details class="acc" open><summary>สินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${i.is_reward ? 'ฟรี' : baht(i.line_total)}</span></div>`).join('')}
       ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}${Number(o.points_discount) ? `<div class="row"><span>ส่วนลดคะแนน (${o.points_used})</span><span>−${baht(o.points_discount)}</span></div>` : ''}</details>
     <details class="acc" open><summary>ผู้ซื้อและที่อยู่จัดส่ง</summary><b>${esc(o.recipient_name)}</b> · ${esc(o.phone)}<br>${esc(o.address)}
@@ -346,7 +363,11 @@ function openProgram(id, draft) {
     <label>ชื่อบัตร<input name="title" required maxlength="80" value="${esc(p.title)}"></label>
     <label>ครบกี่ดวงจึงแลกได้<input name="need" type="number" min="1" max="50" step="1" required value="${esc(p.stamps_needed)}"></label>
     <label>ของรางวัล (แลกฟรี 1 ชิ้น)<select name="reward">${popt(p.reward_product_id)}</select></label>
-    <label>รูปบัตร (ไม่บังคับ)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    <label>ข้อความบนบัตร (คำอธิบาย ไม่บังคับ)<input name="desc" maxlength="300" value="${esc(p.description)}" placeholder="เช่น สะสมครบ 10 ดวง แลกน้ำดิบฟรี"></label>
+    <label>ข้อความของรางวัล (ไม่บังคับ — เว้นว่าง = ใช้ข้อความอัตโนมัติ)<input name="rtext" maxlength="100" value="${esc(p.reward_text)}" placeholder="เช่น แลกน้ำดิบฟรี 1 ขวด"></label>
+    <div class="filters"><label>สีบัตร<input name="cc" type="color" value="${col(p.card_color, '#e8590c')}"></label><label>สีตัวอักษร<input name="ct" type="color" value="${col(p.card_text_color, '#ffffff')}"></label></div>
+    <label>รูปบัตร (ไม่บังคับ แสดงเหนือบัตร)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    ${p.image_url ? '<label class="switch"><input name="noimg" type="checkbox"> ลบรูปเดิม</label>' : ''}
     <h4>กติกาการได้แสตมป์</h4><div id="rules">${rules.map((r, i) => `<div class="card"><div class="row"><select name="rt"><option value="product" ${r.type === 'product' ? 'selected' : ''}>ซื้อสินค้าที่กำหนด</option><option value="spend" ${r.type === 'spend' ? 'selected' : ''}>ซื้อครบจำนวนเงิน</option></select>
       <button type="button" class="danger mini" data-act="rdel" data-id="${i}">✕</button></div>
       <label>สินค้า (กรณีซื้อสินค้าที่กำหนด)<select name="rp">${popt(r.product_id)}</select></label>
@@ -391,9 +412,9 @@ async function openCustomer(id) {
         <div class="row"><button class="alt" data-act="custaddr" data-id="${a.id}">แก้ไข</button><button class="danger" data-act="custdel" data-id="${a.id}">ลบ</button></div></div>`).join('') || '<p class="muted">ยังไม่มีที่อยู่</p>'}
       <button class="alt" data-act="custaddr" data-id="">+ เพิ่มที่อยู่</button></details>
     <details class="acc"><summary>⭐ คะแนน / 🎯 แสตมป์</summary>
-      <form data-form="adjust" data-id="${c.id}" data-kind="points" class="row"><span>คะแนน ${c.points_balance}</span><input name="d" type="number" step="1" placeholder="+/− จำนวน" required style="width:110px"><button class="alt">ปรับคะแนน</button></form>
-      ${progs.map((p) => `<form data-form="adjust" data-id="${c.id}" data-kind="stamp" data-program="${p.id}" class="row"><span>${esc(p.title)}: ${bal(p.id)}/${p.stamps_needed}</span><input name="d" type="number" step="1" placeholder="+/−" required style="width:110px"><button class="alt">ปรับแสตมป์</button></form>`).join('')}
-      <p class="muted">ใช้ค่าติดลบเพื่อหักออก การปรับจะถูกบันทึกในประวัติ</p></details>
+      <form data-form="adjust" data-id="${c.id}" data-kind="points" data-bal="${c.points_balance}" class="row"><span>คะแนน ${c.points_balance}</span><select name="m" style="width:auto"><option value="add">เพิ่ม/ลด</option><option value="set">ตั้งเป็น</option></select><input name="d" type="number" step="1" placeholder="จำนวน" required style="width:100px"><button class="alt">บันทึก</button></form>
+      ${progs.map((p) => `<form data-form="adjust" data-id="${c.id}" data-kind="stamp" data-program="${p.id}" data-bal="${bal(p.id)}" class="row"><span>${esc(p.title)}: ${bal(p.id)}/${p.stamps_needed}</span><select name="m" style="width:auto"><option value="add">เพิ่ม/ลด</option><option value="set">ตั้งเป็น</option></select><input name="d" type="number" step="1" placeholder="จำนวน" required style="width:100px"><button class="alt">บันทึก</button></form>`).join('')}
+      <p class="muted">"เพิ่ม/ลด" ใช้ค่าติดลบเพื่อหักออก · "ตั้งเป็น" กำหนดยอดคงเหลือใหม่ตรงๆ · ทุกการปรับถูกบันทึกในประวัติ</p></details>
     <details class="acc"><summary>ประวัติการสั่งซื้อ (${hist.length})</summary>${hist.map((o) => `<div class="row"><span>#${o.id} · ${fmtDate(o.created_at)}<br><span class="muted">${o.order_items.map((i) => `${esc(i.product_name)}×${i.quantity}`).join(', ')}</span></span><span>${baht(o.total)}<br><span class="pill">${STATUS[o.status]}</span></span></div>`).join('') || '<p class="muted">ยังไม่เคยสั่ง</p>'}</details>
     ${role === 'owner' && c.role !== 'owner' ? `<label class="switch"><input type="checkbox" data-staff="${c.id}" ${c.role === 'staff' ? 'checked' : ''}> ตั้งเป็นพนักงานหลังร้าน</label>` : ''}`);
 }
@@ -432,6 +453,11 @@ document.addEventListener('click', async (e) => {
   else if (act === 'delcat' && confirm('ลบหมวดหมู่นี้? สินค้าในหมวดจะไม่มีหมวด')) { check(await db.from('categories').delete().eq('id', id)); toast('ลบแล้ว'); views.categories(); }
   else if (act === 'delbanner' && confirm('ลบแบนเนอร์นี้?')) { check(await db.from('banners').delete().eq('id', id)); toast('ลบแล้ว'); views.store(); }
   else if (act === 'slip') { const w = window.open(''); const d = check(await db.storage.from('slips').createSignedUrl(id, 60)); w.location = d.signedUrl; }
+  else if (act === 'cancelok') {
+    if (!confirm('อนุมัติยกเลิกออเดอร์นี้? จะคืนสต็อกและแจ้งลูกค้า')) return;
+    check(await db.rpc('resolve_cancel', { p_order: Number(id), p_approve: true })); $('#modal').close(); toast('ยกเลิกออเดอร์แล้ว'); views.orders(); refreshBadge();
+  }
+  else if (act === 'cancelno') { check(await db.rpc('resolve_cancel', { p_order: Number(id), p_approve: false })); $('#modal').close(); toast('ปฏิเสธคำขอแล้ว แจ้งลูกค้าแล้ว'); views.orders(); refreshBadge(); }
   else if (act === 'move') await move(t.dataset.t, id, t.dataset.d);
   else if (act === 'sound') setView('alerts');
   else if (act === 'testsound') { const L = { on: $('#sndOn').checked, kind: $('#sndKind').value, vol: Number($('#sndVol').value) }; saveSound(L); playSound(true); }
@@ -508,7 +534,7 @@ document.addEventListener('submit', async (e) => {
       const save = !!f.savefee?.checked;
       if ((!f.fee.disabled && Number(f.fee.value) !== Number(ord.shipping_fee)) || save) check(await db.rpc('set_order_shipping', { p_order: Number(id), p_fee: f.fee.disabled ? ord.shipping_fee : f.fee.value, p_save: save }));
       check(await db.from('orders').update({ status: f.status.value, tracking_number: f.tracking.value || null }).eq('id', id));
-      $('#modal').close(); toast('บันทึกแล้ว'); views.orders();
+      $('#modal').close(); toast('บันทึกแล้ว'); views.orders(); refreshBadge();
     } else if (kind === 'product') {
       const tiers = [];
       for (const line of f.tiers.value.split('\n').map((x) => x.trim()).filter(Boolean)) {
@@ -547,8 +573,9 @@ document.addEventListener('submit', async (e) => {
     } else if (kind === 'program') {
       const rules = f.rulesDraft();
       if (!rules.length) return toast('เพิ่มกติกาการได้แสตมป์อย่างน้อย 1 ข้อ', true);
-      const row = { title: f.title.value.trim(), stamps_needed: Number(f.need.value), reward_product_id: Number(f.reward.value), is_active: f.active.checked };
-      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'stamp-');
+      const row = { title: f.title.value.trim(), stamps_needed: Number(f.need.value), reward_product_id: Number(f.reward.value), is_active: f.active.checked,
+        description: f.desc.value.trim() || null, reward_text: f.rtext.value.trim() || null, card_color: f.cc.value, card_text_color: f.ct.value };
+      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'stamp-'); else if (f.noimg?.checked) row.image_url = null;
       const saved = check(await (id ? db.from('stamp_programs').update(row).eq('id', id).select().single() : db.from('stamp_programs').insert(row).select().single()));
       check(await db.from('stamp_rules').delete().eq('program_id', saved.id));
       check(await db.from('stamp_rules').insert(rules.map((r) => r.type === 'product' ? { program_id: saved.id, product_id: r.product_id, per_qty: r.per_qty, stamps: r.stamps } : { program_id: saved.id, per_baht: r.per_baht, stamps: r.stamps })));
@@ -565,7 +592,9 @@ document.addEventListener('submit', async (e) => {
       check(await db.rpc('admin_save_address', { p_user: f.dataset.user, p_id: id ? Number(id) : null, p: { label: f.label.value, recipient_name: f.n.value, phone: f.p.value, address: f.a.value, lat: f.coords.lat ?? '', lng: f.coords.lng ?? '', shipping_fee: f.fee.value } }));
       toast('บันทึกที่อยู่แล้ว'); await openCustomer(f.dataset.user);
     } else if (kind === 'adjust') {
-      const d = Number(f.d.value);
+      let d = Number(f.d.value);
+      if (f.m.value === 'set') d = d - Number(f.dataset.bal);
+      if (!d) return toast('ยอดเท่าเดิม ไม่มีการเปลี่ยนแปลง', true);
       check(await db.rpc('admin_adjust', { p_user: id, p_kind: f.dataset.kind, p_program: f.dataset.program ? Number(f.dataset.program) : null, p_delta: d, p_reason: 'adjust' }));
       toast('ปรับแล้ว'); D.customers = await q(db.rpc('customer_summary')); await openCustomer(id);
     } else if (kind === 'category') {
@@ -578,10 +607,14 @@ document.addEventListener('submit', async (e) => {
       $('#modal').close(); toast('บันทึกโปรโมชั่นแล้ว'); views.promos();
     } else if (kind === 'settings') {
       const row = { shop_name: f.name.value, theme_color: f.color.value, default_sort: f.sort.value,
-        show_categories: f.cats.checked, cod_enabled: f.cod.checked, shipping_fee: f.fee.value, promptpay_id: f.pp.value };
+        show_categories: f.cats.checked, cod_enabled: f.cod.checked, shipping_fee: f.fee.value };
       if (f.logo.files[0]) row.logo_url = await upload('product-images', f.logo.files[0], 'logo-'); else if (f.nologo?.checked) row.logo_url = null;
       check(await db.from('shop_settings').update(row).eq('id', true));
       applyTheme(f.color.value); toast('บันทึกแล้ว');
+    } else if (kind === 'payment') {
+      const row = { bank_name: f.bank.value.trim() || null, bank_account: f.acc.value.trim() || null, bank_account_name: f.accname.value.trim() || null, promptpay_id: f.pp.value.trim() || null, order_prefix: f.prefix.value.trim().toUpperCase() };
+      if (f.qr.files[0]) row.payment_qr_url = await upload('product-images', f.qr.files[0], 'qr-'); else if (f.noqr?.checked) row.payment_qr_url = null;
+      check(await db.from('shop_settings').update(row).eq('id', true)); toast('บันทึกช่องทางชำระเงินแล้ว'); views.store();
     } else if (kind === 'banner') {
       const file = f.image.files[0];
       if (!file && !f.title.value.trim()) return toast('ใส่รูปหรือหัวข้ออย่างน้อยหนึ่งอย่าง', true);
@@ -603,6 +636,7 @@ document.addEventListener('submit', async (e) => {
   ready = true;
   D.settings = (await db.from('shop_settings').select('*').single()).data || {};
   listenOrders();
+  refreshBadge();
   setView(allowed[0]);
 })();
 </script>
