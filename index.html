@@ -43,6 +43,7 @@ const FAQ = [
   ['ค่าจัดส่ง', 'ร้านอาจกำหนดค่าส่งตามที่อยู่ (บางพื้นที่ส่งฟรี) และอาจปรับก่อนชำระเงิน เราจะแจ้งยอดใหม่ทาง LINE'],
   ['ได้รับสินค้าแล้วต้องทำอะไร', 'ที่หน้า "คำสั่งซื้อ" แท็บ "จัดส่งสำเร็จ" กด "ได้รับสินค้าแล้ว" หากไม่กด ระบบจะปิดออเดอร์ให้เองหลัง 3 วัน'],
   ['คะแนนและบัตรสะสม', 'คะแนนและแสตมป์จะได้เมื่อออเดอร์สำเร็จ นำไปใช้เป็นส่วนลดหรือแลกของฟรีได้ที่หน้าตะกร้า'],
+  ['ยกเลิกออเดอร์', 'เปิดออเดอร์ที่หน้า "คำสั่งซื้อ" แล้วกด "ยกเลิกออเดอร์" ถ้าร้านยังไม่รับออเดอร์ ยกเลิกได้ทันที แต่ถ้าร้านรับแล้วหรือส่งสลิปแล้ว ต้องกรอกเหตุผลและรอร้านอนุมัติ'],
   ['ใช้โค้ดส่วนลดอย่างไร', 'กรอกโค้ดที่หน้าตะกร้าแล้วกด "ใช้โค้ด" (ต้องเข้าสู่ระบบก่อน)'],
 ];
 try {
@@ -236,7 +237,7 @@ const pages = {
         return `<button role="tab" data-act="otab" data-id="${k}" aria-selected="${k === ordTab}">${name}${n && k !== 'hist' ? ` <span class="badge">${n}</span>` : ''}</button>`; }).join('')}</nav>
       ${note ? `<p class="muted">${note}</p>` : ''}
       ${list.length ? `<div class="table"><table><thead><tr>${th('id', 'เลขที่')}${th('created_at', 'วันที่')}${th('total', 'ยอดรวม')}${th('status', 'สถานะ')}</tr></thead><tbody>
-      ${list.map((o) => `<tr data-act="order" data-id="${o.id}"><td>#${o.id}</td><td>${fmtDate(o.created_at)}</td><td>${baht(o.total)}</td><td><span class="pill">${STATUS[o.status]}</span>${o.payment_method === 'cod' ? ' <span class="muted">COD</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`
+      ${list.map((o) => `<tr data-act="order" data-id="${o.id}"><td>#${esc(o.order_no || o.id)}</td><td>${fmtDate(o.created_at)}</td><td>${baht(o.total)}</td><td><span class="pill">${STATUS[o.status]}</span>${o.payment_method === 'cod' ? ' <span class="muted">COD</span>' : ''}${o.cancel_requested_at && o.status !== 'cancelled' ? ' <span class="pill">ขอยกเลิกอยู่</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="center muted">ไม่มีรายการในหมวดนี้</p>'}`;
   },
   async coupons() {
@@ -252,10 +253,10 @@ const pages = {
     $('#view').innerHTML = `<h2>🎯 บัตรสะสม</h2>` + (programs.length ? programs.map((p) => {
       const bal = stampBal[p.id] || 0, need = p.stamps_needed, full = bal >= need;
       const rs = rules.filter((r) => r.program_id === p.id).map((r) => r.product_id ? `ซื้อ ${esc(pname(r.product_id))} ทุก ${r.per_qty} ชิ้น รับ ${r.stamps} ดวง` : `ทุก ${baht(r.per_baht)} รับ ${r.stamps} ดวง`);
-      return `<div class="card">${safeUrl(p.image_url) ? `<img class="hero" src="${esc(safeUrl(p.image_url))}" alt="">` : ''}<b>${esc(p.title)}</b>
+      return `<div class="card">${safeUrl(p.image_url) ? `<img class="hero" src="${esc(safeUrl(p.image_url))}" alt="">` : ''}<div class="stampcard" style="background:${/^#[0-9a-f]{6}$/i.test(p.card_color) ? p.card_color : '#e8590c'};color:${/^#[0-9a-f]{6}$/i.test(p.card_text_color) ? p.card_text_color : '#ffffff'}"><b>${esc(p.title)}</b>${p.description ? `<div>${esc(p.description)}</div>` : ''}</div>
         <div class="stamps">${Array.from({ length: need }, (_, i) => `<span class="${i < bal ? 'on' : ''}">${i < bal ? '★' : i + 1}</span>`).join('')}</div>
         <div class="row"><span>สะสมแล้ว <b>${bal}</b> / ${need} ดวง</span>${full ? '<span class="pill">แลกได้แล้ว!</span>' : ''}</div>
-        <div class="muted">รางวัล: ${esc(pname(p.reward_product_id))} ฟรี 1 ชิ้น</div>
+        <div class="muted">🎁 ${esc(p.reward_text || `รางวัล: ${pname(p.reward_product_id)} ฟรี 1 ชิ้น`)}</div>
         ${rs.length ? `<div class="muted">${rs.join('<br>')}</div>` : ''}
         ${full ? '<p><button data-act="go" data-id="cart">ไปแลกที่ตะกร้า</button></p>' : ''}</div>`;
     }).join('') : '<p class="center muted">ยังไม่มีบัตรสะสม</p>') + '<p class="muted">แสตมป์จะเพิ่มเมื่อออเดอร์สำเร็จ</p>';
@@ -321,10 +322,29 @@ function showProduct(id) {
     <details class="acc" open><summary>รายละเอียด</summary>${esc(p.description || 'ไม่มีรายละเอียดเพิ่มเติม')}</details>
     <details class="acc"><summary>ค่าจัดส่ง</summary>เริ่มต้น ${baht(settings.shipping_fee || 0)} ต่อออเดอร์ (อาจต่างกันตามที่อยู่)</details>${addBtn(p)}`);
 }
+// ข้อมูลชำระเงิน: QR / ธนาคาร / พร้อมเพย์
+function payInfo() {
+  const qr = safeUrl(settings.payment_qr_url);
+  const parts = [];
+  if (qr) parts.push(`<p class="center"><img class="hero qr" src="${esc(qr)}" alt="QR ชำระเงิน"></p>`);
+  if (settings.bank_account) parts.push(`<p>🏦 ${esc(settings.bank_name || 'ธนาคาร')}<br>เลขที่บัญชี <b>${esc(settings.bank_account)}</b> <button type="button" class="alt mini" data-act="copy" data-id="${esc(settings.bank_account)}">คัดลอก</button>${settings.bank_account_name ? `<br>ชื่อบัญชี ${esc(settings.bank_account_name)}` : ''}</p>`);
+  if (settings.promptpay_id) parts.push(`<p>📱 พร้อมเพย์: <b>${esc(settings.promptpay_id)}</b></p>`);
+  return parts.join('') || '<p class="muted">ร้านยังไม่ได้ตั้งค่าช่องทางชำระเงิน กรุณาติดต่อร้าน</p>';
+}
+// ยกเลิกออเดอร์: ถ้าร้านยังไม่รับ/ยังไม่แนบสลิป ยกเลิกได้เลย ไม่งั้นต้องส่งคำขอพร้อมเหตุผล
+function cancelBox(o) {
+  if (!['pending_payment', 'shipping'].includes(o.status)) return '';
+  if (o.cancel_requested_at) return `<p class="muted">⏳ ส่งคำขอยกเลิกแล้ว รอร้านตรวจสอบ · เหตุผล: ${esc(o.cancel_reason || '-')}</p>`;
+  const direct = !o.accepted_at && !o.slip_path;
+  return `<details class="acc"><summary>❎ ${direct ? 'ยกเลิกออเดอร์' : 'ขอยกเลิกออเดอร์'}</summary>
+    <p class="muted">${direct ? 'ร้านยังไม่ได้รับออเดอร์ ยกเลิกได้ทันที' : 'ร้านรับออเดอร์หรือได้รับสลิปแล้ว ต้องแจ้งเหตุผล และรอร้านอนุมัติ'}</p>
+    <textarea id="cancelReason" maxlength="300" rows="2" placeholder="${direct ? 'เหตุผล (ไม่บังคับ)' : 'เหตุผลที่ต้องการยกเลิก (จำเป็น)'}"></textarea>
+    <button class="danger" data-act="cancelorder" data-id="${o.id}" data-direct="${direct ? 1 : ''}">${direct ? 'ยืนยันยกเลิก' : 'ส่งคำขอยกเลิก'}</button></details>`;
+}
 function showOrder(id) {
   const o = orders.find((x) => x.id == id); if (!o) return;
   const payNow = o.status === 'pending_payment' && o.payment_method === 'transfer';
-  modal(`<h3>ออเดอร์ #${o.id} <span class="pill">${STATUS[o.status]}</span></h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
+  modal(`<h3>ออเดอร์ #${esc(o.order_no || o.id)} <span class="pill">${STATUS[o.status]}</span></h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
     <details class="acc" open><summary>รายการสินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${i.is_reward ? 'ฟรี' : baht(i.line_total)}</span></div>`).join('')}
       ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}
       ${Number(o.points_discount) ? `<div class="row"><span>ส่วนลดจากคะแนน (${o.points_used})</span><span>−${baht(o.points_discount)}</span></div>` : ''}
@@ -334,9 +354,11 @@ function showOrder(id) {
       ${o.lat != null ? `<br><a href="${esc(mapLink(o.lat, o.lng))}" target="_blank" rel="noopener">📍 ดูหมุดบนแผนที่</a>` : ''}
       ${o.tracking_number ? `<br>เลขพัสดุ: <b>${esc(o.tracking_number)}</b>` : ''}</details>
     ${payNow ? `<details class="acc" open><summary>ชำระเงิน</summary>
-      <p>โอนพร้อมเพย์: <b>${esc(settings.promptpay_id || 'ร้านยังไม่ได้ตั้งค่า กรุณาติดต่อร้าน')}</b> ยอด <b>${baht(o.total)}</b></p>
+      <p>ยอดที่ต้องโอน <b class="price">${baht(o.total)}</b></p>${payInfo()}
       ${o.slip_path ? '<p>✅ แนบสลิปแล้ว รอร้านตรวจสอบ (แนบใหม่ได้)</p>' : ''}
       <label>แนบสลิป (JPG, PNG ไม่เกิน 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" data-slip="${o.id}"></label></details>` : ''}
+    ${o.status === 'cancelled' ? `<p class="muted">❎ ยกเลิกแล้ว${o.cancelled_by === 'customer' ? ' (โดยคุณ)' : o.cancelled_by === 'admin' ? ' (โดยร้าน)' : ''}${o.cancel_reason ? ` · เหตุผล: ${esc(o.cancel_reason)}` : ''}</p>` : ''}
+    ${cancelBox(o)}
     ${o.status === 'delivered' ? `<p><button data-act="received" data-id="${o.id}">✅ ได้รับสินค้าแล้ว</button></p><p class="muted">ไม่กดก็ได้ ระบบจะปิดออเดอร์ให้เองหลังจัดส่งสำเร็จ 3 วัน</p>` : ''}`);
 }
 // ฟอร์มที่อยู่ (เพิ่ม/แก้ไข) พร้อมปักหมุด; d = ค่าที่พิมพ์ค้างไว้ตอนกลับมาจากแผนที่
@@ -392,6 +414,15 @@ document.addEventListener('click', async (e) => {
     const { error } = await db.rpc('confirm_received', { p_order: Number(id) });
     if (error) return toast(friendly(error.message), true);
     $('#modal').close(); ordTab = 'hist'; toast('ขอบคุณครับ ออเดอร์สำเร็จแล้ว'); render();
+  }
+  else if (act === 'copy') { try { await navigator.clipboard.writeText(id); toast('คัดลอกแล้ว'); } catch { toast('คัดลอกไม่ได้ กรุณาจดเลขบัญชีเอง', true); } }
+  else if (act === 'cancelorder') {
+    const reason = $('#cancelReason').value.trim();
+    if (!t.dataset.direct && !reason) return toast('กรุณากรอกเหตุผลที่ต้องการยกเลิก', true);
+    if (t.dataset.direct && !confirm('ยืนยันยกเลิกออเดอร์นี้?')) return;
+    const { data, error } = await db.rpc('cancel_my_order', { p_order: Number(id), p_reason: reason || null });
+    if (error) return toast(friendly(error.message), true);
+    $('#modal').close(); await loadShop(); toast(data === 'cancelled' ? 'ยกเลิกออเดอร์แล้ว' : 'ส่งคำขอยกเลิกแล้ว รอร้านตรวจสอบ'); ordTab = data === 'cancelled' ? 'hist' : ordTab; render();
   }
   else if (act === 'coupon') { coupon.code = $('#couponIn').value.trim().toUpperCase(); render(); }
   else if (act === 'usecode') { coupon.code = id; toast(`ใส่โค้ด ${id} ให้แล้ว`); go('cart'); }
