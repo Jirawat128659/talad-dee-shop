@@ -117,3 +117,7 @@ label.addr input{width:auto;margin:4px 0 0}
 .colorbox{display:flex;gap:6px;align-items:center}.colorbox input[type=color]{width:46px;padding:2px;height:36px;margin:0}
 .preview{padding:12px;border-radius:12px;text-align:center;font-weight:700;margin:6px 0}
 tr.off{opacity:.5}
+img.qr{max-width:260px;margin:auto;display:block}
+.stampcard{border-radius:12px;padding:12px 14px;margin-bottom:6px;font-size:.95rem}
+.stampcard b{font-size:1.15rem;display:block}
+.nowrap{white-space:nowrap}
