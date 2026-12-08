@@ -177,7 +177,8 @@ async function loadShop() {
   if (sort === 'custom' || !SORTS[sort]) sort = SORTS[settings.default_sort] ? settings.default_sort : 'custom';
   applyTheme(settings.theme_color);
   const an = $('#announce');
-  if (settings.announce_text) { an.hidden = false; an.textContent = settings.announce_text; an.style.background = settings.announce_color || '#fef3c7'; an.style.color = settings.announce_text_color || '#92400e'; } else an.hidden = true;
+  const sig = JSON.stringify([settings.announce_text, settings.announce_color, settings.announce_text_color, settings.announce_size, settings.announce_speed, settings.announce_marquee, settings.announce_bold]);
+  if (an.dataset.sig !== sig) { an.dataset.sig = sig; drawAnnounce(an, { text: settings.announce_text, bg: settings.announce_color, color: settings.announce_text_color, size: settings.announce_size, speed: settings.announce_speed, marquee: settings.announce_marquee, bold: settings.announce_bold }); }
   $('#shopName').textContent = settings.shop_name; document.title = settings.shop_name;
   const lg = safeUrl(settings.logo_url);
   $('#logo').innerHTML = lg ? `<img class="logo" src="${esc(lg)}" alt="">` : '🛍️';
