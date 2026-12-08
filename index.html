@@ -62,6 +62,17 @@ const qtyOf = (pid) => Object.values(cart).filter((l) => l.pid === pid).reduce((
 const optById = (id) => { for (const gs of Object.values(optGroups)) for (const g of gs) { const o = g.options.find((x) => x.id === id); if (o) return { ...o, group: g.name }; } return null; };
 const extraOf = (l) => l.opts.reduce((a, id) => a + Number(optById(id)?.price_delta || 0), 0);
 const optText = (l) => l.opts.map((id) => optById(id)).filter(Boolean).map((o) => `${o.group}: ${o.name}`).join(', ');
+// ตัวเลือกที่ผูกกับสินค้าในระบบ: จำนวนที่สั่งได้สูงสุดตามสต็อกของสินค้านั้น (ไม่รู้สต็อก = ให้เซิร์ฟเวอร์ตรวจ)
+const optStock = (o) => { const p = o.linked_product_id && products.find((x) => x.id === o.linked_product_id); return p ? Math.floor(p.stock / (o.link_qty || 1)) : Infinity; };
+// ตรวจสต็อกทั้งตะกร้า รวมสินค้าที่ถูกใช้เป็นตัวเลือก คืนค่า [รหัสสินค้า, จำนวนที่ใช้] ตัวแรกที่เกินสต็อก
+const overStock = (c) => {
+  const use = {};
+  for (const l of Object.values(c)) {
+    use[l.pid] = (use[l.pid] || 0) + l.qty;
+    for (const id of l.opts) { const o = optById(id); if (o?.linked_product_id) use[o.linked_product_id] = (use[o.linked_product_id] || 0) + (o.link_qty || 1) * l.qty; }
+  }
+  return Object.entries(use).find(([id, n]) => { const p = products.find((x) => x.id === Number(id)); return p && n > p.stock; });
+};
 // ราคาของรายการในตะกร้า (ต้องตรงกับฐานข้อมูล)
 const cartLines = () => Object.entries(cart).map(([key, l]) => ({ key, l, p: products.find((x) => x.id === l.pid) })).filter((x) => x.p).map((x) => ({ ...x, line: lineTotal(x.p, x.l.qty) + x.l.qty * extraOf(x.l) }));
 const saveCart = () => {
@@ -179,7 +190,12 @@ async function loadShop() {
   $('#logo').innerHTML = lg ? `<img class="logo" src="${esc(lg)}" alt="">` : '🛍️';
   for (const [key, l] of Object.entries(cart)) {
     const p = products.find((x) => x.id === l.pid);
-    if (!p || p.stock < 1 || l.opts.some((id) => !optById(id))) delete cart[key]; else l.qty = Math.min(l.qty, p.stock);
+    if (!p || p.stock < 1 || l.opts.some((id) => !optById(id))) delete cart[key];
+    else {
+      l.qty = Math.min(l.qty, p.stock);
+      for (const id of l.opts) { const o = optById(id); l.qty = Math.min(l.qty, optStock(o)); }
+      if (l.qty < 1) delete cart[key];
+    }
   }
   saveCart();
 }
@@ -443,8 +459,8 @@ function pickOptions(pid) {
   const p = products.find((x) => x.id === pid), gs = optGroups[pid] || [];
   modal(`${safeUrl(p.image_url) ? `<img class="hero" src="${esc(safeUrl(p.image_url))}" alt="">` : ''}<h3>${esc(p.name)}</h3><b class="price">${baht(p.price)}</b>
     <div id="optForm">${gs.map((g) => `<fieldset><legend><b>${esc(g.name)}</b> <span class="muted">${g.is_required ? '(จำเป็น)' : '(ไม่บังคับ)'}${g.is_multi ? ' เลือกได้หลายอย่าง' : ''}</span></legend>
-      ${g.options.map((o, i) => `<label class="addr"><input type="${g.is_multi ? 'checkbox' : 'radio'}" name="g${g.id}" data-g="${g.id}" data-d="${Number(o.price_delta)}" value="${o.id}" ${!g.is_multi && g.is_required && i === 0 ? 'checked' : ''}>
-        <span>${esc(o.name)}${Number(o.price_delta) ? ` <span class="muted">${o.price_delta > 0 ? '+' : '−'}${baht(Math.abs(o.price_delta))}</span>` : ''}</span></label>`).join('')}</fieldset>`).join('')}</div>
+      ${g.options.map((o, i) => `<label class="addr"><input type="${g.is_multi ? 'checkbox' : 'radio'}" name="g${g.id}" data-g="${g.id}" data-d="${Number(o.price_delta)}" value="${o.id}" ${optStock(o) < 1 ? 'disabled' : !g.is_multi && g.is_required && i === g.options.findIndex((z) => optStock(z) >= 1) ? 'checked' : ''}>
+        <span>${esc(o.name)}${optStock(o) < 1 ? ' <span class="pill">หมด</span>' : optStock(o) <= 5 ? ` <span class="muted">(เหลือ ${optStock(o)})</span>` : ''}${Number(o.price_delta) ? ` <span class="muted">${o.price_delta > 0 ? '+' : '−'}${baht(Math.abs(o.price_delta))}</span>` : ''}</span></label>`).join('')}</fieldset>`).join('')}</div>
     <div class="row"><span>จำนวน</span><span><button type="button" class="alt" data-act="optqty" data-d="-1">−</button> <input id="optQty" type="number" min="1" value="1" style="width:64px;margin:0;text-align:center"> <button type="button" class="alt" data-act="optqty" data-d="1">+</button></span></div>
     <p><button data-act="optadd" data-id="${p.id}" id="optBtn">ใส่ตะกร้า</button></p>`);
   $('#optForm').addEventListener('change', (e) => {
@@ -590,12 +606,12 @@ document.addEventListener('click', async (e) => {
   else if (act === 'add') {
     const p = products.find((x) => x.id == id);
     if (optGroups[p.id]?.length) return pickOptions(p.id);
-    if (qtyOf(p.id) >= p.stock) return toast('สินค้ามีไม่พอ', true);
+    { const key = lineKey(p.id, []); if (overStock({ ...cart, [key]: { pid: p.id, opts: [], qty: (cart[key]?.qty || 0) + 1 } })) return toast('สินค้ามีไม่พอ', true); }
     addToCart(p.id, [], 1); toast('เพิ่มใส่ตะกร้าแล้ว');
   }
   else if (act === 'inc') {
     const l = cart[id]; if (!l) return;
-    if (qtyOf(l.pid) >= (products.find((x) => x.id === l.pid)?.stock || 0)) toast('สินค้ามีไม่พอ', true); else { l.qty++; saveCart(); }
+    if (overStock({ ...cart, [id]: { ...l, qty: l.qty + 1 } })) toast('สินค้ามีไม่พอ', true); else { l.qty++; saveCart(); }
     render();
   }
   else if (act === 'dec') { if (cart[id] && --cart[id].qty < 1) delete cart[id]; saveCart(); render(); }
@@ -608,7 +624,7 @@ document.addEventListener('click', async (e) => {
       opts.push(...picked);
     }
     const qty = Math.max(1, Number($('#optQty').value) || 1), p = products.find((x) => x.id === pid);
-    if (qtyOf(pid) + qty > p.stock) return toast('สินค้ามีไม่พอ', true);
+    const key = lineKey(pid, opts); if (overStock({ ...cart, [key]: { pid, opts, qty: (cart[key]?.qty || 0) + qty } })) return toast('สินค้ามีไม่พอ', true);
     addToCart(pid, opts, qty); $('#modal').close(); toast('เพิ่มใส่ตะกร้าแล้ว');
   }
   else if (act === 'reorder') {
