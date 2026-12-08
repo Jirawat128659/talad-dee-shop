@@ -611,7 +611,7 @@ document.addEventListener('submit', async (e) => {
   const { error } = await db.rpc('place_order', {
     items: cartItems(),
     p_address: addrId, coupon_code: coupon.code || null, payment_method: settings.cod_enabled ? pay : 'transfer',
-    use_points: Number(usePoints) || 0, redeem_program: redeem, p_note: ($('#orderNote')?.value || orderNote || '').trim() || null,
+    use_points: Number(usePoints) || 0, p_rewards: redeem ? [{ type: 'stamp', id: redeem, qty: 1 }] : [], p_note: ($('#orderNote')?.value || orderNote || '').trim() || null,
   });
   if (error) { button.disabled = false; toast(friendly(error.message), true); return; }
   cart = {}; coupon = { code: '' }; usePoints = 0; redeem = null; orderNote = ''; saveCart(); toast('สั่งซื้อสำเร็จ');
