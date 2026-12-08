@@ -19,7 +19,7 @@ const MESSAGES = {
   'missing delivery details': 'กรุณากรอกชื่อ เบอร์โทร และที่อยู่ให้ครบ', 'invalid location': 'ตำแหน่งหมุดไม่ถูกต้อง',
   'not signed in': 'กรุณาเข้าสู่ระบบก่อน', 'not allowed': 'ไม่มีสิทธิ์ทำรายการนี้',
   'violates row-level security': 'ไม่มีสิทธิ์ทำรายการนี้', 'cod disabled': 'ร้านปิดรับเก็บเงินปลายทางชั่วคราว', 'shipping fee locked': 'แก้ค่าส่งไม่ได้แล้ว เพราะออเดอร์นี้ชำระหรือส่งไปแล้ว', 'invalid fee': 'ค่าส่งไม่ถูกต้อง', 'order not found': 'ไม่พบออเดอร์หรือสถานะเปลี่ยนไปแล้ว', 'profiles_len': 'ข้อมูลยาวเกินกำหนด',
-  'not enough stamps': 'แสตมป์ไม่พอสำหรับแลกรางวัล', 'invalid reward': 'บัตรสะสมนี้แลกไม่ได้', 'reward unavailable': 'ของรางวัลหมดชั่วคราว',
+  'not enough stamps': 'แสตมป์ไม่พอสำหรับแลกรางวัล', 'not enough points': 'คะแนนไม่พอสำหรับแลกรางวัล', 'invalid reward': 'รางวัลนี้แลกไม่ได้แล้ว', 'reward unavailable': 'ของรางวัลหมดชั่วคราว',
   'too many addresses': 'เพิ่มที่อยู่ได้สูงสุด 10 รายการ', 'cannot delete': 'ลบไม่ได้', 'empty cart': 'ตะกร้าว่าง', 'invalid quantity': 'จำนวนสินค้าไม่ถูกต้อง',
   'not a bundle': 'สินค้านี้ไม่ใช่สินค้าชุด', 'empty bundle': 'สินค้าชุดต้องมีสินค้าอย่างน้อย 1 รายการ', 'invalid amount': 'จำนวนไม่ถูกต้อง', 'invalid table': 'ตารางไม่ถูกต้อง', 'cannot cancel': 'ออเดอร์นี้ยกเลิกไม่ได้แล้ว', 'already requested': 'ส่งคำขอยกเลิกไปแล้ว', 'reason required': 'กรุณากรอกเหตุผลที่ต้องการยกเลิก',
 };
