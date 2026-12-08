@@ -183,7 +183,12 @@ const views = {
       <button>บันทึก</button></form>
       <form class="card" data-form="shopinfo"><h3>📣 ประกาศ ข้อมูลร้าน และค่าส่งฟรี</h3>
         <label>ข้อความประกาศแถบบนสุดของหน้าร้าน (เว้นว่าง = ไม่แสดง)<input name="ann" maxlength="200" value="${esc(s.announce_text)}" placeholder="เช่น วันนี้ส่งฟรีเมื่อซื้อครบ 300 บาท!"></label>
-        <div class="filters"><label>สีพื้นแถบประกาศ<input name="ac" type="color" value="${col(s.announce_color, '#fef3c7')}"></label><label>สีตัวอักษร<input name="at" type="color" value="${col(s.announce_text_color, '#92400e')}"></label></div>
+        <div class="filters"><label>สีพื้นแถบประกาศ<input name="ac" type="color" value="${col(s.announce_color, '#fef3c7')}"></label><label>สีตัวอักษร<input name="at" type="color" value="${col(s.announce_text_color, '#92400e')}"></label>
+          <label>ขนาดตัวอักษร (px)<input name="asz" type="number" min="10" max="40" step="1" required value="${esc(s.announce_size ?? 14)}"></label>
+          <label>ความเร็วตัวอักษรวิ่ง (พิกเซล/วินาที ยิ่งมากยิ่งเร็ว)<input name="asp" type="number" min="10" max="400" step="5" required value="${esc(s.announce_speed ?? 60)}"></label></div>
+        <label class="switch"><input name="amq" type="checkbox" ${s.announce_marquee === false ? '' : 'checked'}> ตัวอักษรวิ่ง (แสดงข้อความเต็มก่อน แล้ววิ่งจากขวาไปซ้าย)</label><br>
+        <label class="switch"><input name="abd" type="checkbox" ${s.announce_bold ? 'checked' : ''}> ตัวหนา</label>
+        <div id="annPrev" class="announce" style="margin:8px 0;border-radius:8px" hidden></div>
         <label>เกี่ยวกับร้าน (สั้นๆ)<textarea name="about" rows="2" maxlength="500">${esc(s.shop_about)}</textarea></label>
         <label>เวลาเปิด-ปิด<input name="hours" maxlength="100" value="${esc(s.shop_hours)}" placeholder="เช่น ทุกวัน 08:00 - 20:00"></label>
         <label>เบอร์โทรร้าน<input name="phone" maxlength="30" value="${esc(s.contact_phone)}"></label>
@@ -209,6 +214,7 @@ const views = {
         <label>รูป (JPG/PNG ไม่เกิน 5 MB แนะนำแนวนอน)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
         <label>หัวข้อ<input name="title" maxlength="80"></label><label>ข้อความรอง<input name="sub" maxlength="120"></label><button>เพิ่มแบนเนอร์</button></form>
       ${D.banners.map((b, i) => `<div class="card row">${arrows('banners', i, D.banners.length, b.id)}${thumb(b.image_url, '🖼️')}<span style="flex:1"><b>${esc(b.title || '(ไม่มีหัวข้อ)')}</b><br><span class="muted">${esc(b.subtitle)}</span></span>${sw('data-bactive', b.id, b.is_active, 'แสดง')}<button class="danger" data-act="delbanner" data-id="${b.id}">ลบ</button></div>`).join('')}`;
+    annPreview();
   },
   // ---------- คะแนนและบัตรสะสม ----------
   async loyalty() {
@@ -657,7 +663,11 @@ document.addEventListener('click', async (e) => {
     toast('ดาวน์โหลดไฟล์สำรองแล้ว');
   }
 });
-document.addEventListener('input', (e) => { if (e.target.id === 'search') { ui.q = e.target.value; drawTable(); } });
+function annPreview() {
+  const f = document.querySelector('[data-form=shopinfo]'), el = $('#annPrev'); if (!f || !el) return;
+  drawAnnounce(el, { text: f.ann.value.trim(), bg: f.ac.value, color: f.at.value, size: f.asz.value, speed: f.asp.value, marquee: f.amq.checked, bold: f.abd.checked });
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'search') { ui.q = e.target.value; drawTable(); } else if (e.target.closest?.('[data-form=shopinfo]')) { clearTimeout(window.annT); window.annT = setTimeout(annPreview, 250); } });
 document.addEventListener('change', async (e) => {
   const el = e.target, d = el.dataset;
   if (el.id === 'status') { ui.status = el.value; drawTable(); return; }
@@ -789,7 +799,7 @@ document.addEventListener('submit', async (e) => {
       check(await (id ? db.from('news').update(row).eq('id', id) : db.from('news').insert(row)));
       $('#modal').close(); toast('บันทึกข่าวแล้ว'); views.news();
     } else if (kind === 'shopinfo') {
-      check(await db.from('shop_settings').update({ announce_text: f.ann.value.trim() || null, announce_color: f.ac.value, announce_text_color: f.at.value,
+      check(await db.from('shop_settings').update({ announce_text: f.ann.value.trim() || null, announce_color: f.ac.value, announce_text_color: f.at.value, announce_size: Number(f.asz.value), announce_speed: Number(f.asp.value), announce_marquee: f.amq.checked, announce_bold: f.abd.checked,
         shop_about: f.about.value.trim() || null, contact_phone: f.phone.value.trim() || null, line_id: f.lineid.value.trim() || null, shop_hours: f.hours.value.trim() || null,
         free_shipping_min: num(f.freemin.value), order_note_enabled: f.note.checked }).eq('id', true));
       toast('บันทึกแล้ว'); views.store();
