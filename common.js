@@ -94,3 +94,56 @@ async function reverseGeocode(lat, lng) {
     return r.ok ? (await r.json()).display_name || '' : '';
   } catch { return ''; }
 }
+
+// ---------- Popup โปรโมชั่น (ใช้ร่วมกันทั้งหน้าร้านและตัวอย่างในหลังร้าน) ----------
+// p = แถวจากตาราง promo_popups ; opt.preview = true => ไม่บันทึกเวลาพักใด ๆ
+function showPromo(p, opt = {}) {
+  const img = safeUrl(p.image_url); if (!img) return;
+  document.getElementById('promoOv')?.remove();
+  const link = safeUrl(p.link_url), mins = Math.max(1, Math.floor(Number(p.snooze_minutes)) || 10);
+  const label = String(p.snooze_label || '').trim() ? String(p.snooze_label).replace(/\{n\}/g, mins) : `ไม่ต้องแสดงโปรโมชั่นนี้อีก ${mins} นาที`;
+  const ov = document.createElement('div'); ov.id = 'promoOv'; ov.className = 'promo-ov';
+  const pic = `<img class="promo-img" src="${esc(img)}" alt="${esc(p.title || 'โปรโมชั่น')}">`;
+  const hasText = p.title || p.body || (link && p.button_text);
+  ov.innerHTML = `<div class="promo-box" role="dialog" aria-modal="true" aria-label="${esc(p.title || 'โปรโมชั่น')}">
+    <button type="button" class="promo-x" aria-label="ปิด">✕</button>
+    ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${pic}</a>` : pic}
+    ${hasText ? `<div class="promo-text">${p.title ? `<b>${esc(p.title)}</b>` : ''}${p.body ? `<div>${esc(p.body)}</div>` : ''}${link && p.button_text ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener">${esc(p.button_text)}</a>` : ''}</div>` : ''}
+    ${p.show_snooze === false ? '' : `<label class="promo-snooze"><input type="checkbox"><span>${esc(label)}</span></label>`}</div>`;
+  document.body.append(ov);
+  let closed = false;
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  // ปิด: ถ้าติ๊ก checkbox จึงบันทึก "เวลาที่พักถึง" ด้วยค่านาทีปัจจุบัน (แก้ค่าทีหลังมีผลกับการพักครั้งถัดไปเท่านั้น)
+  function close() {
+    if (closed) return; closed = true;
+    if (!opt.preview && ov.querySelector('.promo-snooze input')?.checked) { try { localStorage.setItem('promo_snooze_' + p.id, String(Date.now() + mins * 60000)); } catch {} }
+    ov.classList.remove('show'); document.removeEventListener('keydown', onKey);
+    setTimeout(() => ov.remove(), 280);
+  }
+  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('.promo-x')) close(); });
+  document.addEventListener('keydown', onKey);
+  requestAnimationFrame(() => requestAnimationFrame(() => ov.classList.add('show')));
+}
+// เลือก popup ที่ควรแสดงตอนเข้าเว็บ (เปิดใช้งาน/อยู่ในช่วงเวลา/ไม่ได้พัก/ไม่ซ้ำใน session)
+function pickPromo(list) {
+  const now = Date.now();
+  for (const p of [...(list || [])].sort((a, b) => b.id - a.id)) {
+    if (!p.is_active || !safeUrl(p.image_url)) continue;
+    if (p.starts_at && new Date(p.starts_at) > now) continue;
+    if (p.ends_at && new Date(p.ends_at) < now) continue;
+    try {
+      if (Number(localStorage.getItem('promo_snooze_' + p.id)) > now) continue;
+      if (p.show_mode === 'session' && sessionStorage.getItem('promo_seen_' + p.id)) continue;
+    } catch {}
+    return p;
+  }
+  return null;
+}
+function startPromo(list) {
+  const p = pickPromo(list); if (!p) return;
+  setTimeout(() => {
+    if (document.querySelector('dialog[open]')) return;
+    try { sessionStorage.setItem('promo_seen_' + p.id, '1'); } catch {}
+    showPromo(p);
+  }, Math.max(0, Number(p.delay_seconds) || 0) * 1000);
+}
