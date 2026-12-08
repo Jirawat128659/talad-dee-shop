@@ -343,20 +343,35 @@ function openOrder(id) {
     <p class="muted">โอนเงิน: ตรวจสลิปแล้วเปลี่ยนเป็น "กำลังจัดส่ง" · จัดส่งถึงแล้วเปลี่ยนเป็น "จัดส่งสำเร็จ" (ลูกค้ากดยืนยันรับสินค้า หรือแอดมินเปลี่ยนเป็น "สำเร็จ" เอง ถ้าไม่มีใครกด ระบบปิดเป็น "สำเร็จ" ให้หลัง 3 วัน)</p>
     <label>เลขพัสดุ<input name="tracking" maxlength="60" value="${esc(o.tracking_number)}"></label><button>บันทึก</button></form>`);
 }
-function optsToText(pid) {
-  return D.optGroups.filter((g) => g.product_id === pid).map((g) => `${g.name}${g.is_required ? '*' : ''}${g.is_multi ? '#' : ''}: ` + [...(g.product_options || [])].sort((a, b) => a.sort_order - b.sort_order).map((o) => o.name + (Number(o.price_delta) ? ` ${o.price_delta > 0 ? '+' : ''}${Number(o.price_delta)}` : '')).join(' | ')).join('\n');
+// ---------- ตัวเลือกสินค้า: ติ๊กเลือกจากสินค้าในระบบ (ตัดสต็อกของสินค้านั้นตอนมีคนสั่ง) ----------
+const optSingles = (selfId) => D.products.filter((x) => x.kind === 'single' && x.id !== selfId);
+const optName = (id) => D.products.find((x) => x.id === id)?.name || '';
+function groupsOf(pid) {
+  return D.optGroups.filter((g) => g.product_id === pid).map((g) => ({ name: g.name, is_required: g.is_required, is_multi: g.is_multi,
+    options: [...(g.product_options || [])].sort((x, y) => x.sort_order - y.sort_order).map((o) => ({ name: o.name, price_delta: Number(o.price_delta) || 0, linked_product_id: o.linked_product_id || null, link_qty: o.link_qty || 1 })) }));
 }
-function parseOpts(text) {
-  const groups = [];
-  for (const line of text.split('\n').map((x) => x.trim()).filter(Boolean)) {
-    const m = line.match(/^([^:：]+)[:：](.+)$/);
-    if (!m) throw new Error(`รูปแบบตัวเลือกไม่ถูกต้อง: "${line}"`);
-    let name = m[1].trim(); const req = /\*/.test(name), multi = /#/.test(name); name = name.replace(/[*#]/g, '').trim();
-    const options = m[2].split('|').map((x) => x.trim()).filter(Boolean).map((x) => {
-      const mm = x.match(/^(.*?)\s*([+-]\s*\d+(?:\.\d+)?)?$/); return { name: mm[1].trim(), price_delta: mm[2] ? Number(mm[2].replace(/\s/g, '')) : 0 };
-    }).filter((o) => o.name);
-    if (!name || !options.length) throw new Error(`กลุ่มตัวเลือกต้องมีชื่อและอย่างน้อย 1 ตัวเลือก: "${line}"`);
-    groups.push({ name, is_required: req, is_multi: multi, options });
+function groupHtml(g, selfId) {
+  const on = (id) => g.options.find((o) => o.linked_product_id === id), legacy = g.options.filter((o) => !o.linked_product_id), singles = optSingles(selfId);
+  return `<div class="card ogrp"><div class="row"><input class="gn" maxlength="60" placeholder="ชื่อกลุ่ม เช่น ขนาด / ท็อปปิ้ง" value="${esc(g.name)}" style="flex:1;margin:0"><button type="button" class="danger mini" data-act="godel" aria-label="ลบกลุ่ม">✕</button></div>
+    <label class="switch"><input type="checkbox" class="gr" ${g.is_required ? 'checked' : ''}> ต้องเลือก</label> <label class="switch"><input type="checkbox" class="gm" ${g.is_multi ? 'checked' : ''}> เลือกได้หลายอย่าง</label>
+    <p class="muted">ติ๊กสินค้าที่ให้ลูกค้าเลือก · <b>+฿</b> = ราคาที่บวกเพิ่ม · <b>ใช้</b> = จำนวนที่ตัดสต็อกต่อสินค้า 1 ชิ้นที่ลูกค้าสั่ง</p>
+    ${singles.map((x) => { const o = on(x.id); return `<div class="row oprow"><label class="switch" style="flex:1"><input type="checkbox" class="oc" value="${x.id}" ${o ? 'checked' : ''}> ${esc(x.name)} <span class="muted">(เหลือ ${x.stock}${x.is_active ? '' : ' · ซ่อน'})</span></label>
+      <span class="nowrap"><span class="muted">+฿</span> <input class="od" type="number" step="0.01" value="${o ? o.price_delta : 0}" style="width:72px;margin:0"> <span class="muted">ใช้</span> <input class="oq" type="number" min="1" step="1" value="${o ? o.link_qty : 1}" style="width:54px;margin:0"></span></div>`; }).join('') || '<p class="muted">ยังไม่มีสินค้าให้เลือก เพิ่มสินค้าก่อน</p>'}
+    ${legacy.map((o) => `<div class="row lopt"><input class="ln" maxlength="60" value="${esc(o.name)}" style="flex:1;margin:0"><input class="ld" type="number" step="0.01" value="${o.price_delta}" style="width:72px;margin:0" aria-label="บวกราคา"><button type="button" class="danger mini" data-act="lodel" aria-label="ลบตัวเลือก">✕</button></div>`).join('')}
+    ${legacy.length ? '<p class="muted">แถวด้านบนคือตัวเลือกเดิมที่ไม่ผูกกับสินค้า (ไม่ตัดสต็อก) ลบได้ ถ้าต้องการตัดสต็อกให้ติ๊กสินค้าจากรายการแทน</p>' : ''}</div>`;
+}
+const optEditor = (groups, selfId) => `<h4>ตัวเลือกสินค้า</h4><div id="ogroups">${groups.map((g) => groupHtml(g, selfId)).join('')}</div>
+  <p><button type="button" class="alt" data-act="gadd">+ เพิ่มกลุ่มตัวเลือก</button></p>`;
+function readOpts(f) {
+  return [...f.querySelectorAll('.ogrp')].map((g) => ({ name: g.querySelector('.gn').value.trim(), is_required: g.querySelector('.gr').checked, is_multi: g.querySelector('.gm').checked,
+    options: [
+      ...[...g.querySelectorAll('.oprow')].filter((r) => r.querySelector('.oc').checked).map((r) => { const id = Number(r.querySelector('.oc').value); return { name: optName(id), price_delta: Number(r.querySelector('.od').value) || 0, linked_product_id: id, link_qty: Math.max(1, Math.floor(Number(r.querySelector('.oq').value)) || 1) }; }),
+      ...[...g.querySelectorAll('.lopt')].map((r) => ({ name: r.querySelector('.ln').value.trim(), price_delta: Number(r.querySelector('.ld').value) || 0, linked_product_id: null, link_qty: 1 })).filter((o) => o.name)] }));
+}
+function checkOpts(groups) {
+  for (const g of groups) {
+    if (!g.name) throw new Error('กลุ่มตัวเลือกต้องมีชื่อ (หรือกด ✕ ลบกลุ่มที่ไม่ใช้)');
+    if (!g.options.length) throw new Error(`กลุ่ม "${g.name}" ต้องติ๊กสินค้าอย่างน้อย 1 รายการ`);
   }
   return groups;
 }
@@ -369,7 +384,7 @@ function openProduct(id) {
     <label>หมวดหมู่<select name="cat"><option value="">ไม่ระบุ</option>${D.categories.map((c) => `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
     <label>ราคา (บาท)<input name="price" type="number" min="0" step="0.01" required value="${esc(p.price)}"></label>
     <label>ราคาตามจำนวน (บรรทัดละ 1 แพ็ก รูปแบบ จำนวน=ราคารวม) เช่น <b>3=100</b> หมายถึงซื้อ 3 ชิ้นรวม 100 บาท · ซื้อ 7 ชิ้น = 2 แพ็ก + ที่เหลือราคาปกติ<textarea name="tiers" rows="3" placeholder="3=100">${esc(tt)}</textarea></label>
-    <label>ตัวเลือกสินค้า (บรรทัดละ 1 กลุ่ม) รูปแบบ <b>ชื่อกลุ่ม: ตัวเลือก | ตัวเลือก +ราคา</b> · ใส่ <b>*</b> หลังชื่อกลุ่ม = ต้องเลือก · ใส่ <b>#</b> = เลือกได้หลายอย่าง<textarea name="opts" rows="4" placeholder="ขนาด*: เล็ก | ใหญ่ +10&#10;ท็อปปิ้ง#: วิปครีม +5 | ไข่มุก +7">${esc(optsToText(p.id))}</textarea></label>
+    ${optEditor(groupsOf(p.id), p.id || 0)}
     <label>ป้ายสินค้า (ไม่บังคับ เช่น ขายดี, ใหม่, โปร)<input name="badge" maxlength="20" value="${esc(p.badge)}"></label>
     <label>จำนวนในสต็อก<input name="stock" type="number" min="0" step="1" required value="${esc(p.stock ?? 0)}"></label>
     <label>รูปสินค้า (JPG/PNG ไม่เกิน 5 MB)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
@@ -377,9 +392,10 @@ function openProduct(id) {
     <label class="switch"><input name="active" type="checkbox" ${p.is_active === false ? '' : 'checked'}> แสดงในหน้าร้าน</label><p><button>บันทึกสินค้า</button></p></form>`);
 }
 // สินค้าชุด: เลือกสินค้าที่มีอยู่ ราคา/สต็อกคำนวณจากส่วนประกอบ
-function openBundle(id, draft) {
+function openBundle(id, draft, odraft) {
   const p = D.products.find((x) => x.id == id) || {};
   const singles = D.products.filter((x) => x.kind === 'single');
+  const og = odraft || groupsOf(p.id);
   const items = draft || D.bundleItems.filter((b) => b.bundle_id === p.id).map((b) => ({ product_id: b.product_id, quantity: b.quantity }));
   const sum = (list) => list.reduce((a, b) => a + (Number(singles.find((x) => x.id === Number(b.product_id))?.price) || 0) * b.quantity, 0);
   modal(`<form data-form="bundle" data-id="${p.id || ''}"><h3>${p.id ? 'แก้ไขสินค้าชุด' : 'เพิ่มสินค้าชุด'}</h3>
@@ -391,6 +407,7 @@ function openBundle(id, draft) {
     <p><button type="button" class="alt" data-act="badd">+ เพิ่มสินค้าในชุด</button></p>
     <p class="muted">ราคารวมตามราคาปกติของส่วนประกอบ: <b>${baht(sum(items))}</b> · สต็อกของชุดคำนวณจากสต็อกจริงของส่วนประกอบ และจะถูกตัดสต็อกของส่วนประกอบเมื่อมีคนสั่ง</p>
     <label>ราคาชุดที่ต้องการ (ไม่บังคับ — เว้นว่าง = ใช้ราคารวมจริง)<input name="ovr" type="number" min="0" step="0.01" value="${esc(p.price_override)}"></label>
+    ${optEditor(og, 0)}
     <label>รูป (JPG/PNG ไม่เกิน 5 MB)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
     <label class="switch"><input name="feat" type="checkbox" ${p.is_featured ? 'checked' : ''}> สินค้าแนะนำ</label><br>
     <label class="switch"><input name="active" type="checkbox" ${p.is_active === false ? '' : 'checked'}> แสดงในหน้าร้าน</label><p><button>บันทึกสินค้าชุด</button></p></form>`);
@@ -583,10 +600,13 @@ document.addEventListener('click', async (e) => {
   }
   else if (act === 'bundle') openBundle(id);
   else if (act === 'badd' || act === 'bdel') {
-    const f = t.closest('form'), keep = snap(f), list = f.bundleDraft();
+    const f = t.closest('form'), keep = snap(f), og = readOpts(f), list = f.bundleDraft();
     if (act === 'badd') list.push({ product_id: D.products.find((x) => x.kind === 'single')?.id, quantity: 1 }); else list.splice(Number(id), 1);
-    openBundle(f.dataset.id, list); unsnap($('#modal form'), keep);
+    openBundle(f.dataset.id, list, og); unsnap($('#modal form'), keep);
   }
+  else if (act === 'gadd') $('#ogroups').insertAdjacentHTML('beforeend', groupHtml({ name: '', is_required: false, is_multi: false, options: [] }, Number(t.closest('form').dataset.id) || 0));
+  else if (act === 'godel') t.closest('.ogrp').remove();
+  else if (act === 'lodel') t.closest('.lopt').remove();
   else if (act === 'editcat') openCat(id);
   else if (act === 'editwelcome') openWelcome(id);
   else if (act === 'delwelcome' && confirm('ลบข้อความนี้?')) { check(await db.from('welcome_messages').delete().eq('id', id)); toast('ลบแล้ว'); views.store(); }
@@ -657,14 +677,15 @@ document.addEventListener('submit', async (e) => {
       }
       if (new Set(tiers.map((t) => t.min_qty)).size !== tiers.length) return toast('มีจำนวนซ้ำกันในราคาตามจำนวน', true);
       const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price: f.price.value, stock: f.stock.value, is_active: f.active.checked, is_featured: f.feat.checked, badge: f.badge.value.trim() || null };
-      let groups; try { groups = parseOpts(f.opts.value); } catch (er) { return toast(er.message, true); }
+      let groups; try { groups = checkOpts(readOpts(f)); } catch (er) { return toast(er.message, true); }
       if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0]);
       const saved = check(await (id ? db.from('products').update(row).eq('id', id).select().single() : db.from('products').insert(row).select().single()));
       check(await db.rpc('save_tiers', { p_product: saved.id, p_tiers: tiers }));
-      check(await db.rpc('save_options', { p_product: saved.id, p_groups: groups }));
+      check(await db.rpc('save_options_v2', { p_product: saved.id, p_groups: groups }));
       $('#modal').close(); toast('บันทึกสินค้าแล้ว'); views.products();
     } else if (kind === 'bundle') {
       const items = f.bundleDraft();
+      let groups; try { groups = checkOpts(readOpts(f)); } catch (er) { return toast(er.message, true); }
       if (!items.length) return toast('สินค้าชุดต้องมีสินค้าอย่างน้อย 1 รายการ', true);
       if (new Set(items.map((i) => i.product_id)).size !== items.length) return toast('เลือกสินค้าซ้ำกันในชุด', true);
       const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price_override: num(f.ovr.value), is_active: f.active.checked, is_featured: f.feat.checked, kind: 'bundle' };
@@ -672,6 +693,7 @@ document.addEventListener('submit', async (e) => {
       if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0]);
       const saved = check(await (id ? db.from('products').update(row).eq('id', id).select().single() : db.from('products').insert(row).select().single()));
       check(await db.rpc('save_bundle', { p_bundle: saved.id, p_items: items }));
+      check(await db.rpc('save_options_v2', { p_product: saved.id, p_groups: groups }));
       $('#modal').close(); toast('บันทึกสินค้าชุดแล้ว'); views.products();
     } else if (kind === 'editcat') {
       const row = { name: f.n.value.trim(), icon: f.icon.value.trim() || null };
