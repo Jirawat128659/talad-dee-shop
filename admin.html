@@ -17,10 +17,10 @@
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="common.js"></script>
 <script>
-const TABS = { report: '📊 รายงาน', orders: 'ออเดอร์', products: 'สินค้า', categories: 'หมวดหมู่', customers: 'ลูกค้า', promos: 'โปรโมชั่น', loyalty: 'คะแนน/บัตรสะสม', store: 'ตั้งค่าหน้าร้าน', alerts: '🔔 แจ้งเตือน', line: 'LINE', system: 'ระบบ' };
-const OWNER_ONLY = ['report', 'promos', 'loyalty', 'store', 'line', 'system'];
+const TABS = { report: '📊 รายงาน', orders: 'ออเดอร์', products: 'สินค้า', categories: 'หมวดหมู่', customers: 'ลูกค้า', promos: 'โปรโมชั่น', loyalty: 'คะแนน/บัตรสะสม', news: '📢 ข่าว', store: 'ตั้งค่าหน้าร้าน', alerts: '🔔 แจ้งเตือน', line: 'LINE', system: 'ระบบ' };
+const OWNER_ONLY = ['report', 'promos', 'loyalty', 'news', 'store', 'line', 'system'];
 let role = null, view = 'orders', ready = false;
-let D = { orders: [], products: [], categories: [], customers: [], coupons: [], banners: [], welcomes: [], settings: {}, tiers: [], bundleItems: [], programs: [], rules: [] };
+let D = { orders: [], products: [], categories: [], customers: [], coupons: [], banners: [], welcomes: [], news: [], optGroups: [], settings: {}, tiers: [], bundleItems: [], programs: [], rules: [] };
 let ui = { q: '', key: 'id', dir: -1, status: '' };
 let ordHist = false;
 const ACTIVE = ['pending_payment', 'shipping'];
@@ -78,7 +78,11 @@ const views = {
     $('#view').innerHTML = `<div class="stat">
       <div class="card"><b>${baht(r.today_sales)}</b>ยอดขายวันนี้</div><div class="card"><b>${baht(r.month_sales)}</b>ยอดขายเดือนนี้</div>
       <div class="card"><b>${r.today_orders}</b>ออเดอร์วันนี้</div><div class="card"><b>${r.month_orders}</b>ออเดอร์เดือนนี้</div>
-      <div class="card"><b>${r.waiting}</b>รอชำระ/ตรวจสลิป</div><div class="card"><b>${r.customers}</b>ลูกค้าทั้งหมด</div></div>
+      <div class="card"><b>${r.waiting}</b>รอชำระ/ตรวจสลิป</div><div class="card"><b>${r.customers}</b>ลูกค้าทั้งหมด</div>
+      <div class="card"><b>${r.shipping}</b>กำลังจัดส่ง</div><div class="card"><b>${baht(r.avg_order)}</b>ยอดเฉลี่ย/ออเดอร์ (เดือนนี้)</div>
+      <div class="card"><b>${r.cancelled_month}</b>ยกเลิกเดือนนี้</div><div class="card" ${r.cancel_requests ? 'style="border-color:#e11d48"' : ''}><b>${r.cancel_requests}</b>คำขอยกเลิกรอตอบ</div>
+      <div class="card"><b>${r.low_stock}</b>สินค้าใกล้หมด/หมด</div></div>
+      <div class="card"><b>⬇️ ดาวน์โหลดรายงานรายเดือน (CSV เปิดด้วย Excel ได้)</b><div class="filters"><input id="csvMonth" type="month" value="${new Date().toISOString().slice(0, 7)}"><button data-act="csv">ดาวน์โหลด</button></div></div>
       <div class="card"><b>ยอดขาย 14 วันล่าสุด</b><div class="bars">${r.daily.map((d) => `<div title="${esc(d.d)}: ${baht(d.sales)}" style="height:${Math.round(Number(d.sales) / max * 100)}%"></div>`).join('')}</div>
         <div class="row muted"><span>${esc(r.daily[0].d)}</span><span>${esc(r.daily.at(-1).d)}</span></div></div>
       <details class="acc" open><summary>🏆 สินค้าขายดีเดือนนี้</summary>${r.top.length ? `<div class="table"><table><tr><th>สินค้า</th><th>จำนวน</th><th>ยอดขาย</th></tr>${r.top.map((t) => `<tr><td>${esc(t.name)}</td><td>${t.qty}</td><td>${baht(t.sales)}</td></tr>`).join('')}</table></div>` : '<p class="muted">ยังไม่มีข้อมูล</p>'}</details>
@@ -106,14 +110,14 @@ const views = {
   },
   // ---------- 1. สินค้า ----------
   async products() {
-    [D.products, D.categories, D.tiers, D.bundleItems] = await Promise.all([q(db.from('products').select('*').order('sort_order').order('id')), q(db.from('categories').select('*').order('sort_order').order('name')),
-      q(db.from('product_tiers').select('*')), q(db.from('bundle_items').select('*'))]);
+    [D.products, D.categories, D.tiers, D.bundleItems, D.optGroups] = await Promise.all([q(db.from('products').select('*').order('sort_order').order('id')), q(db.from('categories').select('*').order('sort_order').order('name')),
+      q(db.from('product_tiers').select('*')), q(db.from('bundle_items').select('*')), q(db.from('product_option_groups').select('*, product_options(*)').order('sort_order'))]);
     const cn = (id) => D.categories.find((c) => c.id === id)?.name || '-';
     const canMove = () => ui.key === 'sort' && ui.dir === 1 && !ui.q;
     T = { rows: D.products, match: (p, s) => p.name.toLowerCase().includes(s), cols: [
       { k: 'sort', h: 'ลำดับ', v: (p) => p.sort_order, f: (p) => (canMove() ? arrows('products', D.products.indexOf(p), D.products.length, p.id) : D.products.indexOf(p) + 1) },
       { h: '', f: (p) => thumb(p.image_url, p.kind === 'bundle' ? '🎁' : '🛍️') },
-      { k: 'name', h: 'สินค้า', v: (p) => p.name, f: (p) => esc(p.name) + (p.kind === 'bundle' ? ' <span class="pill">ชุด</span>' : '') + (D.tiers.some((t) => t.product_id === p.id) ? ' <span class="pill">ราคาขั้นบันได</span>' : '') },
+      { k: 'name', h: 'สินค้า', v: (p) => p.name, f: (p) => esc(p.name) + (p.kind === 'bundle' ? ' <span class="pill">ชุด</span>' : '') + (D.tiers.some((t) => t.product_id === p.id) ? ' <span class="pill">ราคาขั้นบันได</span>' : '') + (D.optGroups.some((g) => g.product_id === p.id) ? ' <span class="pill">ตัวเลือก</span>' : '') + (p.badge ? ` <span class="pill">${esc(p.badge)}</span>` : '') },
       { k: 'cat', h: 'หมวด', v: (p) => cn(p.category_id), f: (p) => esc(cn(p.category_id)) },
       { k: 'price', h: 'ราคา', v: (p) => Number(p.price), f: (p) => baht(p.price) },
       { k: 'stock', h: 'สต็อก', v: (p) => p.stock, f: (p) => (p.kind === 'bundle' ? `${p.stock} <span class="muted">(คำนวณ)</span>` : `<input type="number" min="0" step="1" value="${p.stock}" data-stock="${p.id}" aria-label="สต็อก">`) },
@@ -177,6 +181,15 @@ const views = {
       <label class="switch"><input name="cod" type="checkbox" ${s.cod_enabled ? 'checked' : ''}> เปิดรับเก็บเงินปลายทาง (COD)</label>
       <label>ค่าส่งเริ่มต้น (บาท) ตั้งค่าส่งรายที่อยู่ลูกค้าได้ที่แท็บ "ลูกค้า" · ใส่ 0 = ส่งฟรี<input name="fee" type="number" min="0" step="0.01" required value="${esc(s.shipping_fee)}"></label>
       <button>บันทึก</button></form>
+      <form class="card" data-form="shopinfo"><h3>📣 ประกาศ ข้อมูลร้าน และค่าส่งฟรี</h3>
+        <label>ข้อความประกาศแถบบนสุดของหน้าร้าน (เว้นว่าง = ไม่แสดง)<input name="ann" maxlength="200" value="${esc(s.announce_text)}" placeholder="เช่น วันนี้ส่งฟรีเมื่อซื้อครบ 300 บาท!"></label>
+        <div class="filters"><label>สีพื้นแถบประกาศ<input name="ac" type="color" value="${col(s.announce_color, '#fef3c7')}"></label><label>สีตัวอักษร<input name="at" type="color" value="${col(s.announce_text_color, '#92400e')}"></label></div>
+        <label>เกี่ยวกับร้าน (สั้นๆ)<textarea name="about" rows="2" maxlength="500">${esc(s.shop_about)}</textarea></label>
+        <label>เวลาเปิด-ปิด<input name="hours" maxlength="100" value="${esc(s.shop_hours)}" placeholder="เช่น ทุกวัน 08:00 - 20:00"></label>
+        <label>เบอร์โทรร้าน<input name="phone" maxlength="30" value="${esc(s.contact_phone)}"></label>
+        <label>LINE ID ร้าน (เช่น @tarad-dee)<input name="lineid" maxlength="60" value="${esc(s.line_id)}"></label>
+        <label>ส่งฟรีเมื่อซื้อครบ (บาท) เว้นว่าง = ไม่มี · ไม่มีผลกับที่อยู่ที่ตั้งค่าส่งไว้เอง<input name="freemin" type="number" min="1" step="0.01" value="${esc(s.free_shipping_min)}"></label>
+        <label class="switch"><input name="note" type="checkbox" ${s.order_note_enabled ? 'checked' : ''}> ให้ลูกค้าพิมพ์หมายเหตุถึงร้านตอนสั่ง</label><p><button>บันทึก</button></p></form>
       <form class="card" data-form="payment"><h3>💳 ช่องทางชำระเงิน (แสดงให้ลูกค้าตอนโอน)</h3>
         <div class="row">${thumb(s.payment_qr_url, '🔳')}<label style="flex:1">รูป QR Code รับเงิน (JPG/PNG ไม่เกิน 5 MB)<input name="qr" type="file" accept="image/jpeg,image/png,image/webp"></label></div>
         ${s.payment_qr_url ? '<label class="switch"><input name="noqr" type="checkbox"> ลบ QR เดิม</label>' : ''}
@@ -230,17 +243,31 @@ const views = {
         <label class="switch"><input name="cust" type="checkbox" ${s.notify_customers ? 'checked' : ''}> ส่งแจ้งเตือนถึงลูกค้าทาง LINE (เปิด/ปิดทั้งร้าน — ลูกค้าปิดของตัวเองได้ที่หน้าบัญชี)</label>
         <p><button>บันทึก</button></p></form>` : ''}`;
   },
+  // ---------- ข่าวสาร ----------
+  async news() {
+    D.news = await q(db.from('news').select('*').order('is_pinned', { ascending: false }).order('id', { ascending: false }));
+    $('#view').innerHTML = `<div class="row"><h3>📢 ข่าวสารหน้าร้าน</h3><button data-act="newsedit" data-id="">+ เพิ่มข่าว</button></div>
+      <p class="muted">ข่าวแสดงที่หน้าแรกและเมนู "ข่าวสาร" ของลูกค้า · กด "ส่งทาง LINE" เพื่อแจ้งลูกค้าที่เปิดรับแจ้งเตือน (LINE OA แพ็กเกจฟรีจำกัดจำนวนข้อความ push ต่อเดือน ใช้เท่าที่จำเป็น)</p>
+      ${D.news.map((n) => `<div class="card"><div class="row"><span>${thumb(n.image_url, '📢')} <b>${n.is_pinned ? '📌 ' : ''}${esc(n.title)}</b></span><span class="muted">${fmtDate(n.created_at)}</span></div>
+        <div class="muted">${esc((n.body || '').slice(0, 120))}</div>
+        <div class="row">${sw('data-nactive', n.id, n.is_active, 'แสดง')}<span>${n.pushed_at ? `<span class="muted">ส่ง LINE แล้ว ${fmtDate(n.pushed_at)}</span> ` : ''}<button class="alt" data-act="newspush" data-id="${n.id}">📨 ส่งทาง LINE</button> <button class="alt" data-act="newsedit" data-id="${n.id}">แก้ไข</button> <button class="danger" data-act="newsdel" data-id="${n.id}">ลบ</button></span></div></div>`).join('') || '<p class="muted">ยังไม่มีข่าว</p>'}`;
+  },
   // ---------- 5. เชื่อมต่อ LINE ----------
   async line() {
     const c = await q(db.rpc('customer_summary'));
+    D.settings = await q(db.from('shop_settings').select('*').single());
     $('#view').innerHTML = `<div class="stat"><div class="card"><b>${c.length}</b>ลูกค้าที่ล็อกอินด้วย LINE</div></div>
       <details class="acc" open><summary>✅ LINE Login</summary>ลูกค้าเข้าสู่ระบบด้วย LINE แล้ว ชื่อ รูป และออเดอร์ผูกกับบัญชี LINE ของลูกค้าอัตโนมัติ</details>
       <details class="acc" open><summary>✅ แจ้งเตือนผ่าน LINE OA</summary>ลูกค้าได้รับข้อความเมื่อสั่งซื้อและเมื่อสถานะเปลี่ยน แอดมินได้รับข้อความเมื่อมีออเดอร์ใหม่หรือมีสลิป (ลูกค้าต้องเพิ่ม OA เป็นเพื่อน)</details>
-      <details class="acc"><summary>📱 ตั้ง Rich Menu ให้เข้าร้านจากแชต LINE</summary><ol>
+      <details class="acc" open><summary>📱 สร้าง Rich Menu อัตโนมัติ (เมนูล่างแชต LINE)</summary>
+        <canvas id="rmPrev" width="2500" height="843" style="width:100%;border-radius:10px"></canvas>
+        <p class="muted">กดปุ่มด้านล่างเพื่อสร้างเมนู 3 ปุ่ม (เลือกซื้อสินค้า · ออเดอร์ของฉัน · บัตรสะสม/คะแนน) สีตามธีมร้าน แล้วตั้งเป็นเมนูหลักของ LINE OA ให้เลย</p><button data-act="richmenu">สร้างและเปิดใช้ Rich Menu</button></details>
+      <details class="acc"><summary>📱 หรือตั้ง Rich Menu เองด้วยมือ</summary><ol>
         <li>เปิด <a href="https://manager.line.biz" target="_blank" rel="noopener">LINE Official Account Manager</a> เลือกบัญชีของร้าน</li>
         <li>เมนู <b>Rich menu</b> → <b>สร้างใหม่</b> → เลือกเทมเพลตและอัปโหลดรูปเมนู</li>
         <li>กำหนดปุ่ม ประเภท <b>ลิงก์</b> แล้วใส่ที่อยู่ร้าน: <input readonly value="${esc(location.origin)}/" onclick="this.select()"></li>
         <li>บันทึกและ <b>เปิดใช้งาน</b> ลูกค้ากดเมนูในแชตเพื่อเข้าร้านได้ทันที</li></ol></details>`;
+    drawRichMenu($('#rmPrev'), D.settings.theme_color || '#e8590c', RICH);
   },
   // ---------- 10. ระบบและความปลอดภัย ----------
   async system() {
@@ -294,16 +321,33 @@ function openOrder(id) {
   modal(`${o.cancel_requested_at && o.status !== 'cancelled' ? `<div class="card" style="border-color:#e11d48"><b>⚠️ ลูกค้าขอยกเลิกออเดอร์</b><br>เหตุผล: ${esc(o.cancel_reason || '-')}<div class="row"><button type="button" class="danger" data-act="cancelok" data-id="${o.id}">อนุมัติ (ยกเลิก+คืนสต็อก)</button><button type="button" class="alt" data-act="cancelno" data-id="${o.id}">ไม่อนุมัติ</button></div></div>` : ''}
     ${o.status === 'cancelled' ? `<p class="muted">❎ ยกเลิกโดย${o.cancelled_by === 'customer' ? 'ลูกค้า' : 'ร้าน'}${o.cancel_reason ? ` · เหตุผล: ${esc(o.cancel_reason)}` : ''}</p>` : ''}
     <form data-form="order" data-id="${o.id}"><h3>ออเดอร์ #${esc(o.order_no || o.id)} · ${baht(o.total)}</h3><div class="muted">${fmtDate(o.created_at)} · ${PAYMENT[o.payment_method]}</div>
-    <details class="acc" open><summary>สินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}</span><span>${i.is_reward ? 'ฟรี' : baht(i.line_total)}</span></div>`).join('')}
+    <details class="acc" open><summary>สินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}${i.options_text ? `<br><span class="muted">${esc(i.options_text)}</span>` : ''}</span><span>${i.is_reward ? 'ฟรี' : baht(i.line_total)}</span></div>`).join('')}
       ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}${Number(o.points_discount) ? `<div class="row"><span>ส่วนลดคะแนน (${o.points_used})</span><span>−${baht(o.points_discount)}</span></div>` : ''}</details>
     <details class="acc" open><summary>ผู้ซื้อและที่อยู่จัดส่ง</summary><b>${esc(o.recipient_name)}</b> · ${esc(o.phone)}<br>${esc(o.address)}
-      ${o.lat != null ? `<br><a href="${esc(mapLink(o.lat, o.lng))}" target="_blank" rel="noopener">📍 เปิดหมุดใน Google Maps</a>` : ''}</details>
+      ${o.lat != null ? `<br><a href="${esc(mapLink(o.lat, o.lng))}" target="_blank" rel="noopener">📍 เปิดหมุดใน Google Maps</a>` : ''}${o.note ? `<br>📝 หมายเหตุลูกค้า: <b>${esc(o.note)}</b>` : ''}</details>
     ${o.slip_path ? `<p><button type="button" class="alt" data-act="slip" data-id="${esc(o.slip_path)}">ดูสลิป</button></p>` : ''}
     <label>ค่าส่ง (บาท) ใส่ 0 = ส่งฟรี${locked ? ' · แก้ไม่ได้แล้ว' : ' · ลูกค้าจะได้รับแจ้งยอดใหม่ทาง LINE'}<input name="fee" type="number" min="0" step="0.01" value="${esc(o.shipping_fee)}" ${locked ? 'disabled' : ''}></label>
     ${o.address_id ? '<label class="switch"><input name="savefee" type="checkbox"> บันทึกค่าส่งนี้ไว้กับที่อยู่นี้ (ออเดอร์ถัดไปของที่อยู่นี้จะใช้ค่าส่งนี้)</label>' : ''}
     <label>สถานะ<select name="status" ${o.status === 'cancelled' ? 'disabled' : ''}>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <p class="muted">โอนเงิน: ตรวจสลิปแล้วเปลี่ยนเป็น "กำลังจัดส่ง" · จัดส่งถึงแล้วเปลี่ยนเป็น "จัดส่งสำเร็จ" (ลูกค้ากดยืนยันรับสินค้า หรือแอดมินเปลี่ยนเป็น "สำเร็จ" เอง ถ้าไม่มีใครกด ระบบปิดเป็น "สำเร็จ" ให้หลัง 3 วัน)</p>
     <label>เลขพัสดุ<input name="tracking" maxlength="60" value="${esc(o.tracking_number)}"></label><button>บันทึก</button></form>`);
+}
+function optsToText(pid) {
+  return D.optGroups.filter((g) => g.product_id === pid).map((g) => `${g.name}${g.is_required ? '*' : ''}${g.is_multi ? '#' : ''}: ` + [...(g.product_options || [])].sort((a, b) => a.sort_order - b.sort_order).map((o) => o.name + (Number(o.price_delta) ? ` ${o.price_delta > 0 ? '+' : ''}${Number(o.price_delta)}` : '')).join(' | ')).join('\n');
+}
+function parseOpts(text) {
+  const groups = [];
+  for (const line of text.split('\n').map((x) => x.trim()).filter(Boolean)) {
+    const m = line.match(/^([^:：]+)[:：](.+)$/);
+    if (!m) throw new Error(`รูปแบบตัวเลือกไม่ถูกต้อง: "${line}"`);
+    let name = m[1].trim(); const req = /\*/.test(name), multi = /#/.test(name); name = name.replace(/[*#]/g, '').trim();
+    const options = m[2].split('|').map((x) => x.trim()).filter(Boolean).map((x) => {
+      const mm = x.match(/^(.*?)\s*([+-]\s*\d+(?:\.\d+)?)?$/); return { name: mm[1].trim(), price_delta: mm[2] ? Number(mm[2].replace(/\s/g, '')) : 0 };
+    }).filter((o) => o.name);
+    if (!name || !options.length) throw new Error(`กลุ่มตัวเลือกต้องมีชื่อและอย่างน้อย 1 ตัวเลือก: "${line}"`);
+    groups.push({ name, is_required: req, is_multi: multi, options });
+  }
+  return groups;
 }
 function openProduct(id) {
   const p = D.products.find((x) => x.id == id) || {};
@@ -314,6 +358,8 @@ function openProduct(id) {
     <label>หมวดหมู่<select name="cat"><option value="">ไม่ระบุ</option>${D.categories.map((c) => `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
     <label>ราคา (บาท)<input name="price" type="number" min="0" step="0.01" required value="${esc(p.price)}"></label>
     <label>ราคาตามจำนวน (บรรทัดละ 1 แพ็ก รูปแบบ จำนวน=ราคารวม) เช่น <b>3=100</b> หมายถึงซื้อ 3 ชิ้นรวม 100 บาท · ซื้อ 7 ชิ้น = 2 แพ็ก + ที่เหลือราคาปกติ<textarea name="tiers" rows="3" placeholder="3=100">${esc(tt)}</textarea></label>
+    <label>ตัวเลือกสินค้า (บรรทัดละ 1 กลุ่ม) รูปแบบ <b>ชื่อกลุ่ม: ตัวเลือก | ตัวเลือก +ราคา</b> · ใส่ <b>*</b> หลังชื่อกลุ่ม = ต้องเลือก · ใส่ <b>#</b> = เลือกได้หลายอย่าง<textarea name="opts" rows="4" placeholder="ขนาด*: เล็ก | ใหญ่ +10&#10;ท็อปปิ้ง#: วิปครีม +5 | ไข่มุก +7">${esc(optsToText(p.id))}</textarea></label>
+    <label>ป้ายสินค้า (ไม่บังคับ เช่น ขายดี, ใหม่, โปร)<input name="badge" maxlength="20" value="${esc(p.badge)}"></label>
     <label>จำนวนในสต็อก<input name="stock" type="number" min="0" step="1" required value="${esc(p.stock ?? 0)}"></label>
     <label>รูปสินค้า (JPG/PNG ไม่เกิน 5 MB)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
     <label class="switch"><input name="feat" type="checkbox" ${p.is_featured ? 'checked' : ''}> สินค้าแนะนำ (ขึ้นหน้าแรก)</label><br>
@@ -377,6 +423,16 @@ function openProgram(id, draft) {
     <label class="switch"><input name="active" type="checkbox" ${p.is_active ? 'checked' : ''}> เปิดใช้งาน</label><p><button>บันทึก</button></p></form>`);
   $('#modal form').rulesDraft = () => [...document.querySelectorAll('#rules .card')].map((c) => ({ type: c.querySelector('[name=rt]').value, product_id: Number(c.querySelector('[name=rp]').value) || null, per_qty: Number(c.querySelector('[name=rq]').value) || 1, per_baht: Number(c.querySelector('[name=rb]').value) || 100, stamps: Number(c.querySelector('[name=rs]').value) || 1 }));
 }
+function openNews(id) {
+  const n = D.news.find((x) => x.id == id) || { is_active: true };
+  modal(`<form data-form="news" data-id="${n.id || ''}"><h3>${n.id ? 'แก้ไขข่าว' : 'เพิ่มข่าว'}</h3>
+    <label>หัวข้อ<input name="title" required maxlength="120" value="${esc(n.title)}"></label>
+    <label>รายละเอียด<textarea name="body" rows="5" maxlength="2000">${esc(n.body)}</textarea></label>
+    <label>รูป (ไม่บังคับ)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    ${n.image_url ? '<label class="switch"><input name="noimg" type="checkbox"> ลบรูปเดิม</label><br>' : ''}
+    <label class="switch"><input name="pin" type="checkbox" ${n.is_pinned ? 'checked' : ''}> ปักหมุดไว้บนสุด</label><br>
+    <label class="switch"><input name="active" type="checkbox" ${n.is_active ? 'checked' : ''}> แสดงในหน้าร้าน</label><p><button>บันทึก</button></p></form>`);
+}
 function openCoupon(id) {
   const c = D.coupons.find((x) => x.id == id) || { kind: 'percent', is_active: true, min_total: 0 };
   modal(`<form data-form="coupon" data-id="${c.id || ''}"><h3>${c.id ? 'แก้ไขโปรโมชั่น' : 'เพิ่มโปรโมชั่น'}</h3>
@@ -431,6 +487,43 @@ function openAddr(uid, aid, draft) {
   $('#modal form').coords = { lat: a.lat, lng: a.lng };
 }
 
+const csvCell = (v) => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+async function exportCsv() {
+  const m = $('#csvMonth').value; if (!/^\d{4}-\d{2}$/.test(m)) return toast('เลือกเดือนก่อน', true);
+  const start = new Date(`${m}-01T00:00:00+07:00`), end = new Date(start); end.setMonth(end.getMonth() + 1);
+  const rows = await q(db.from('orders').select('*, order_items(*)').gte('created_at', start.toISOString()).lt('created_at', end.toISOString()).order('id'));
+  const head = ['เลขที่ออเดอร์', 'วันที่', 'ผู้รับ', 'เบอร์', 'สถานะ', 'ชำระเงิน', 'รายการสินค้า', 'ส่วนลด', 'ส่วนลดคะแนน', 'ค่าส่ง', 'ยอดรวม', 'เลขพัสดุ', 'หมายเหตุ', 'เหตุผลยกเลิก'];
+  const lines = [head, ...rows.map((o) => [o.order_no || o.id, fmtDate(o.created_at), o.recipient_name, o.phone, STATUS[o.status], PAYMENT[o.payment_method],
+    o.order_items.map((i) => `${i.product_name}${i.options_text ? ` (${i.options_text})` : ''} x${i.quantity}`).join('; '), o.discount, o.points_discount, o.shipping_fee, o.total, o.tracking_number, o.note, o.cancel_reason])];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.map((r) => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `orders-${m}.csv`; a.click(); URL.revokeObjectURL(a.href); toast(`ดาวน์โหลดแล้ว ${rows.length} ออเดอร์`);
+}
+// สร้างรูป Rich Menu ด้วยแคนวาสในเบราว์เซอร์ แล้วส่งให้ฟังก์ชันฝั่งเซิร์ฟเวอร์ตั้งเป็นเมนูหลักของ LINE OA
+function drawRichMenu(canvas, brand, labels) {
+  const c = canvas.getContext('2d'), W = 2500, H = 843, w = W / 3;
+  const shades = [brand, '#1f2937', '#06c755'];
+  labels.forEach(([icon, text], i) => {
+    c.fillStyle = shades[i]; c.fillRect(i * w, 0, w, H);
+    c.fillStyle = '#ffffff22'; c.fillRect(i * w + w - 4, 0, 4, H);
+    c.fillStyle = '#fff'; c.textAlign = 'center';
+    c.font = '260px system-ui, sans-serif'; c.fillText(icon, i * w + w / 2, 420);
+    c.font = 'bold 120px system-ui, "Noto Sans Thai", sans-serif'; c.fillText(text, i * w + w / 2, 640);
+  });
+}
+const RICH = [['🛍️', 'เลือกซื้อสินค้า'], ['📦', 'ออเดอร์ของฉัน'], ['🎁', 'บัตรสะสม/คะแนน']];
+async function makeRichMenu() {
+  if (location.protocol !== 'https:') return toast('ต้องเปิดจากเว็บจริง (https) เท่านั้น', true);
+  const cv = document.createElement('canvas'); cv.width = 2500; cv.height = 843;
+  drawRichMenu(cv, D.settings.theme_color || '#e8590c', RICH);
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.85));
+  const b64 = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
+  const base = location.origin + location.pathname.replace(/admin\.html$/, '');
+  if (!confirm('สร้างและเปิดใช้เมนูนี้เป็นเมนูหลักของ LINE OA? (จะแทนที่เมนูเดิมที่ตั้งไว้)')) return;
+  const { data, error } = await db.functions.invoke('line-richmenu', { body: { image: b64, mime: 'image/jpeg', name: 'shop-menu', urls: [base + '#products', base + '#orders', base + '#stamps'] } });
+  if (error || data?.error) return toast(`ตั้งค่า Rich Menu ไม่สำเร็จ: ${data?.error || error.message}${data?.detail ? ' · ' + String(data.detail).slice(0, 120) : ''}`, true);
+  toast('ตั้งค่า Rich Menu แล้ว เปิดแชต LINE ของร้านเพื่อดูเมนู');
+}
 // ---------- เหตุการณ์ ----------
 async function upload(bucket, file, prefix = '') {
   const path = `${prefix}${Date.now()}.${file.type.split('/')[1]}`;
@@ -453,6 +546,14 @@ document.addEventListener('click', async (e) => {
   else if (act === 'delcat' && confirm('ลบหมวดหมู่นี้? สินค้าในหมวดจะไม่มีหมวด')) { check(await db.from('categories').delete().eq('id', id)); toast('ลบแล้ว'); views.categories(); }
   else if (act === 'delbanner' && confirm('ลบแบนเนอร์นี้?')) { check(await db.from('banners').delete().eq('id', id)); toast('ลบแล้ว'); views.store(); }
   else if (act === 'slip') { const w = window.open(''); const d = check(await db.storage.from('slips').createSignedUrl(id, 60)); w.location = d.signedUrl; }
+  else if (act === 'newsedit') openNews(id);
+  else if (act === 'newsdel' && confirm('ลบข่าวนี้?')) { check(await db.from('news').delete().eq('id', id)); toast('ลบแล้ว'); views.news(); }
+  else if (act === 'newspush') {
+    if (!confirm('ส่งข่าวนี้ทาง LINE ให้ลูกค้าที่เปิดรับแจ้งเตือนทุกคน? (นับเป็นข้อความ push ของ LINE OA) ส่งแล้วยกเลิกไม่ได้')) return;
+    const n = check(await db.rpc('publish_news', { p_id: Number(id), p_push: true })); toast(`ส่งแล้ว ${n} คน`); views.news();
+  }
+  else if (act === 'richmenu') makeRichMenu();
+  else if (act === 'csv') exportCsv();
   else if (act === 'cancelok') {
     if (!confirm('อนุมัติยกเลิกออเดอร์นี้? จะคืนสต็อกและแจ้งลูกค้า')) return;
     check(await db.rpc('resolve_cancel', { p_order: Number(id), p_approve: true })); $('#modal').close(); toast('ยกเลิกออเดอร์แล้ว'); views.orders(); refreshBadge();
@@ -515,6 +616,7 @@ document.addEventListener('change', async (e) => {
   else if (d.active) await upd('products', d.active, { is_active: el.checked }, el.checked ? 'แสดงสินค้าแล้ว' : 'ซ่อนสินค้าแล้ว', () => { el.checked = !el.checked; });
   else if (d.cactive) await upd('coupons', d.cactive, { is_active: el.checked }, el.checked ? 'เปิดโปรโมชั่นแล้ว' : 'ปิดโปรโมชั่นแล้ว', () => { el.checked = !el.checked; });
   else if (d.feat) await upd('products', d.feat, { is_featured: el.checked }, el.checked ? 'ตั้งเป็นสินค้าแนะนำแล้ว' : 'เอาออกจากสินค้าแนะนำแล้ว', () => { el.checked = !el.checked; });
+  else if (d.nactive) await upd('news', d.nactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
   else if (d.wactive) await upd('welcome_messages', d.wactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
   else if (['sndOn', 'sndKind', 'sndVol'].includes(el.id)) saveSound({ on: $('#sndOn').checked, kind: $('#sndKind').value, vol: Number($('#sndVol').value) });
   else if (d.bactive) await upd('banners', d.bactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
@@ -543,10 +645,12 @@ document.addEventListener('submit', async (e) => {
         tiers.push({ min_qty: Number(m[1]), price: Number(m[2]) });
       }
       if (new Set(tiers.map((t) => t.min_qty)).size !== tiers.length) return toast('มีจำนวนซ้ำกันในราคาตามจำนวน', true);
-      const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price: f.price.value, stock: f.stock.value, is_active: f.active.checked, is_featured: f.feat.checked };
+      const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price: f.price.value, stock: f.stock.value, is_active: f.active.checked, is_featured: f.feat.checked, badge: f.badge.value.trim() || null };
+      let groups; try { groups = parseOpts(f.opts.value); } catch (er) { return toast(er.message, true); }
       if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0]);
       const saved = check(await (id ? db.from('products').update(row).eq('id', id).select().single() : db.from('products').insert(row).select().single()));
       check(await db.rpc('save_tiers', { p_product: saved.id, p_tiers: tiers }));
+      check(await db.rpc('save_options', { p_product: saved.id, p_groups: groups }));
       $('#modal').close(); toast('บันทึกสินค้าแล้ว'); views.products();
     } else if (kind === 'bundle') {
       const items = f.bundleDraft();
@@ -611,6 +715,16 @@ document.addEventListener('submit', async (e) => {
       if (f.logo.files[0]) row.logo_url = await upload('product-images', f.logo.files[0], 'logo-'); else if (f.nologo?.checked) row.logo_url = null;
       check(await db.from('shop_settings').update(row).eq('id', true));
       applyTheme(f.color.value); toast('บันทึกแล้ว');
+    } else if (kind === 'news') {
+      const row = { title: f.title.value.trim(), body: f.body.value.trim() || null, is_pinned: f.pin.checked, is_active: f.active.checked };
+      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'news-'); else if (f.noimg?.checked) row.image_url = null;
+      check(await (id ? db.from('news').update(row).eq('id', id) : db.from('news').insert(row)));
+      $('#modal').close(); toast('บันทึกข่าวแล้ว'); views.news();
+    } else if (kind === 'shopinfo') {
+      check(await db.from('shop_settings').update({ announce_text: f.ann.value.trim() || null, announce_color: f.ac.value, announce_text_color: f.at.value,
+        shop_about: f.about.value.trim() || null, contact_phone: f.phone.value.trim() || null, line_id: f.lineid.value.trim() || null, shop_hours: f.hours.value.trim() || null,
+        free_shipping_min: num(f.freemin.value), order_note_enabled: f.note.checked }).eq('id', true));
+      toast('บันทึกแล้ว'); views.store();
     } else if (kind === 'payment') {
       const row = { bank_name: f.bank.value.trim() || null, bank_account: f.acc.value.trim() || null, bank_account_name: f.accname.value.trim() || null, promptpay_id: f.pp.value.trim() || null, order_prefix: f.prefix.value.trim().toUpperCase() };
       if (f.qr.files[0]) row.payment_qr_url = await upload('product-images', f.qr.files[0], 'qr-'); else if (f.noqr?.checked) row.payment_qr_url = null;
