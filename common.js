@@ -147,3 +147,33 @@ function startPromo(list) {
     showPromo(p);
   }, Math.max(0, Number(p.delay_seconds) || 0) * 1000);
 }
+
+// ---------- แถบประกาศ (ตัวอักษรวิ่ง) ใช้ร่วมกันทั้งหน้าร้านและตัวอย่างในหลังร้าน ----------
+// แสดงข้อความเต็มค้างไว้ก่อน แล้ววิ่งจากขวาไปซ้าย วนซ้ำ ความเร็วเป็นพิกเซล/วินาที
+function drawAnnounce(el, c) {
+  el._anim?.cancel(); el._anim = null;
+  if (el._ro) { el._ro.disconnect(); el._ro = null; }
+  if (!c.text) { el.hidden = true; el.textContent = ''; return; }
+  const num = (v, d, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || d));
+  el.hidden = false; el.className = 'announce';
+  el.style.background = /^#[0-9a-f]{6}$/i.test(c.bg || '') ? c.bg : '#fef3c7';
+  el.style.color = /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color : '#92400e';
+  el.style.fontSize = num(c.size, 14, 10, 40) + 'px';
+  el.style.fontWeight = c.bold ? '700' : '500';
+  const still = c.marquee === false || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.classList.toggle('still', still);
+  el.innerHTML = '<span class="ann-t"></span>';
+  const t = el.firstChild; t.textContent = c.text;
+  if (still) return;
+  const speed = num(c.speed, 60, 10, 400);
+  const run = () => {
+    el._anim?.cancel();
+    const W = el.clientWidth, w = t.offsetWidth; if (!W || !w) return;
+    const x0 = Math.max(0, Math.round((W - w) / 2)), hold = 2500;
+    const t1 = (x0 + w) / speed * 1000, t2 = (W - x0) / speed * 1000, total = hold + t1 + t2;
+    const f = (x, o) => ({ transform: `translateX(${x}px)`, offset: o });
+    el._anim = t.animate([f(x0, 0), f(x0, hold / total), f(-w, (hold + t1) / total), f(W, (hold + t1) / total), f(x0, 1)], { duration: total, iterations: Infinity, easing: 'linear' });
+  };
+  run();
+  if (window.ResizeObserver) { let first = true; el._ro = new ResizeObserver(() => { if (first) { first = false; return; } run(); }); el._ro.observe(el); }
+}
