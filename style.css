@@ -125,7 +125,7 @@ img.qr{max-width:260px;margin:auto;display:block}
 .pill.hot{background:#e11d48;color:#fff}
 fieldset{border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:6px 10px}
 fieldset legend{padding:0 6px}
-#announce{padding:7px 12px;text-align:center;font-size:.92rem;font-weight:600}
+#announce,.announce{padding:7px 12px;overflow:hidden;white-space:nowrap;line-height:1.5}.announce.still{white-space:normal;text-align:center}.ann-t{display:inline-block;will-change:transform}.announce.still .ann-t{display:inline}
 .newsrow{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;margin-bottom:12px}
 .newsrow .news{flex:0 0 220px;margin:0}
 .newsgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
