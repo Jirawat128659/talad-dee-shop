@@ -17,10 +17,10 @@
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="common.js"></script>
 <script>
-const TABS = { report: '📊 รายงาน', orders: 'ออเดอร์', products: 'สินค้า', categories: 'หมวดหมู่', customers: 'ลูกค้า', promos: 'โปรโมชั่น', loyalty: 'คะแนน/บัตรสะสม', news: '📢 ข่าว', store: 'ตั้งค่าหน้าร้าน', alerts: '🔔 แจ้งเตือน', line: 'LINE', system: 'ระบบ' };
-const OWNER_ONLY = ['report', 'promos', 'loyalty', 'news', 'store', 'line', 'system'];
+const TABS = { report: '📊 รายงาน', orders: 'ออเดอร์', products: 'สินค้า', categories: 'หมวดหมู่', customers: 'ลูกค้า', promos: 'โปรโมชั่น', loyalty: 'คะแนน/บัตรสะสม', news: '📢 ข่าว', popup: '🖼️ Popup โปรโมชั่น', store: 'ตั้งค่าหน้าร้าน', alerts: '🔔 แจ้งเตือน', line: 'LINE', system: 'ระบบ' };
+const OWNER_ONLY = ['report', 'promos', 'loyalty', 'news', 'popup', 'store', 'line', 'system'];
 let role = null, view = 'orders', ready = false;
-let D = { orders: [], products: [], categories: [], customers: [], coupons: [], banners: [], welcomes: [], news: [], optGroups: [], settings: {}, tiers: [], bundleItems: [], programs: [], rules: [] };
+let D = { orders: [], products: [], categories: [], customers: [], coupons: [], banners: [], welcomes: [], news: [], optGroups: [], settings: {}, tiers: [], bundleItems: [], programs: [], rules: [], pointRewards: [], redemptions: [], popups: [] };
 let ui = { q: '', key: 'id', dir: -1, status: '' };
 let ordHist = false;
 const ACTIVE = ['pending_payment', 'shipping'];
@@ -117,7 +117,7 @@ const views = {
     T = { rows: D.products, match: (p, s) => p.name.toLowerCase().includes(s), cols: [
       { k: 'sort', h: 'ลำดับ', v: (p) => p.sort_order, f: (p) => (canMove() ? arrows('products', D.products.indexOf(p), D.products.length, p.id) : D.products.indexOf(p) + 1) },
       { h: '', f: (p) => thumb(p.image_url, p.kind === 'bundle' ? '🎁' : '🛍️') },
-      { k: 'name', h: 'สินค้า', v: (p) => p.name, f: (p) => esc(p.name) + (p.kind === 'bundle' ? ' <span class="pill">ชุด</span>' : '') + (D.tiers.some((t) => t.product_id === p.id) ? ' <span class="pill">ราคาขั้นบันได</span>' : '') + (D.optGroups.some((g) => g.product_id === p.id) ? ' <span class="pill">ตัวเลือก</span>' : '') + (p.badge ? ` <span class="pill">${esc(p.badge)}</span>` : '') },
+      { k: 'name', h: 'สินค้า', v: (p) => p.name, f: (p) => esc(p.name) + (p.kind === 'bundle' ? ' <span class="pill">ชุด</span>' : '') + (D.tiers.some((t) => t.product_id === p.id) ? ' <span class="pill">ราคาขั้นบันได</span>' : '') + (D.optGroups.some((g) => g.product_id === p.id) ? ' <span class="pill">ตัวเลือก</span>' : '') + (p.badge ? ` <span class="pill">${esc(p.badge)}</span>` : '') + (p.redeem_only ? ' <span class="pill">🎁 สำหรับแลก</span>' : '') },
       { k: 'cat', h: 'หมวด', v: (p) => cn(p.category_id), f: (p) => esc(cn(p.category_id)) },
       { k: 'price', h: 'ราคา', v: (p) => Number(p.price), f: (p) => baht(p.price) },
       { k: 'stock', h: 'สต็อก', v: (p) => p.stock, f: (p) => (p.kind === 'bundle' ? `${p.stock} <span class="muted">(คำนวณ)</span>` : `<input type="number" min="0" step="1" value="${p.stock}" data-stock="${p.id}" aria-label="สต็อก">`) },
@@ -212,8 +212,9 @@ const views = {
   },
   // ---------- คะแนนและบัตรสะสม ----------
   async loyalty() {
-    [D.settings, D.programs, D.rules, D.products] = await Promise.all([q(db.from('shop_settings').select('*').single()), q(db.from('stamp_programs').select('*').order('id')),
-      q(db.from('stamp_rules').select('*')), q(db.from('products').select('*').order('sort_order'))]);
+    [D.settings, D.programs, D.rules, D.products, D.pointRewards, D.redemptions] = await Promise.all([q(db.from('shop_settings').select('*').single()), q(db.from('stamp_programs').select('*').order('id')),
+      q(db.from('stamp_rules').select('*')), q(db.from('products').select('*').order('sort_order')), q(db.from('point_rewards').select('*').order('sort_order').order('id')),
+      q(db.from('reward_redemptions').select('*, profiles(display_name), orders(order_no,status)').order('id', { ascending: false }).limit(300))]);
     const s = D.settings, pn = (id) => D.products.find((p) => p.id === id)?.name || '-';
     $('#view').innerHTML = `<form class="card" data-form="points"><h3>⭐ คะแนนสะสม</h3>
       <label class="switch"><input name="on" type="checkbox" ${s.points_enabled ? 'checked' : ''}> เปิดระบบคะแนน</label>
@@ -225,7 +226,27 @@ const views = {
       ${D.programs.map((p) => `<div class="card">${thumb(p.image_url, '🎯')} <b>${esc(p.title)}</b> ${p.is_active ? '' : '<span class="pill">ปิด</span>'}
         <div class="muted">ครบ ${p.stamps_needed} ดวง แลก ${esc(pn(p.reward_product_id))} ฟรี 1 ชิ้น</div>
         ${D.rules.filter((r) => r.program_id === p.id).map((r) => `<div class="muted">• ${r.product_id ? `ซื้อ ${esc(pn(r.product_id))} ทุก ${r.per_qty} ชิ้น` : `ซื้อทุก ${baht(r.per_baht)}`} ได้ ${r.stamps} ดวง</div>`).join('')}
-        <p><button class="alt" data-act="program" data-id="${p.id}">แก้ไข</button></p></div>`).join('') || '<p class="muted">ยังไม่มีบัตรสะสม</p>'}`;
+        <p><button class="alt" data-act="program" data-id="${p.id}">แก้ไข</button></p></div>`).join('') || '<p class="muted">ยังไม่มีบัตรสะสม</p>'}
+      <div class="row"><h3>🎁 ของรางวัลแลกด้วยคะแนน</h3><button data-act="prize" data-id="">+ เพิ่มของรางวัล</button></div>
+      <p class="muted">กำหนดสินค้าที่ลูกค้าใช้คะแนนแลกได้ (ติ๊ก "สินค้าสำหรับแลกเท่านั้น" ที่หน้าสินค้า เพื่อไม่ขายหน้าร้าน) · ลูกค้ากด "แลก" แล้วเลือกจำนวน ระบบใส่ตะกร้าให้เป็นรายการฟรีและตัดสต็อกจริงเมื่อสั่งซื้อ</p>
+      ${D.pointRewards.map((r) => `<div class="card row"><span>${thumb(D.products.find((p) => p.id === r.product_id)?.image_url, '🎁')} <b>${esc(r.title)}</b><br><span class="muted">แลก ${esc(pn(r.product_id))} · ใช้ ${r.points_cost} คะแนน/ชิ้น · สต็อกเหลือ ${D.products.find((p) => p.id === r.product_id)?.stock ?? '-'}</span></span>
+        <span>${sw('data-pactive', r.id, r.is_active, 'เปิด')} <button class="alt" data-act="prize" data-id="${r.id}">แก้ไข</button> <button class="danger" data-act="prizedel" data-id="${r.id}">ลบ</button></span></div>`).join('') || '<p class="muted">ยังไม่มีของรางวัลแลกคะแนน</p>'}
+      <h3>📜 ประวัติการแลกรางวัล</h3>
+      ${(() => { const ok = D.redemptions.filter((x) => !x.cancelled_at), by = {}; ok.forEach((x) => (by[x.product_name] = (by[x.product_name] || 0) + x.qty));
+        return Object.keys(by).length ? `<p class="muted">รวมที่แลกไปแล้ว (ไม่นับที่ยกเลิก): ${Object.entries(by).map(([n, c]) => `${esc(n)} ${c} ชิ้น`).join(' · ')} · สต็อกถูกตัดแล้วตอนลูกค้าสั่งซื้อ และคืนอัตโนมัติถ้ายกเลิกออเดอร์</p>` : ''; })()}
+      <div class="table"><table><thead><tr><th>วันที่</th><th>ลูกค้า</th><th>รางวัล</th><th>แลกด้วย</th><th>ออเดอร์</th><th>สถานะ</th></tr></thead><tbody>
+      ${D.redemptions.map((x) => `<tr><td>${fmtDate(x.created_at)}</td><td>${esc(x.profiles?.display_name || '-')}</td><td>${esc(x.product_name)} × ${x.qty}<br><span class="muted">${esc(x.source_title || '')}</span></td>
+        <td>${x.cost} ${x.kind === 'stamp' ? 'ดวง' : 'คะแนน'}</td><td>${x.orders ? '#' + esc(x.orders.order_no || x.order_id) : '-'}</td>
+        <td>${x.cancelled_at ? '<span class="pill">ยกเลิก · คืนแล้ว</span>' : `<span class="pill">${x.orders ? STATUS[x.orders.status] : 'แลกแล้ว'}</span>`}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ยังไม่มีการแลก</td></tr>'}</tbody></table></div>`;
+  },
+  // ---------- Popup โปรโมชั่น ----------
+  async popup() {
+    D.popups = await q(db.from('promo_popups').select('*').order('id', { ascending: false }));
+    $('#view').innerHTML = `<div class="row"><h3>🖼️ Popup โปรโมชั่น</h3><button data-act="popedit" data-id="">+ เพิ่ม Popup</button></div>
+      <p class="muted">ลูกค้าจะเห็นรูปโปรโมชั่นกลางหน้าจอเมื่อเข้าเว็บ (แสดงเฉพาะอันที่เปิดใช้งาน อยู่ในช่วงเวลา และใหม่ที่สุด) · รูปไม่บิดเบี้ยว คลิกพื้นที่ด้านนอกหรือกด ✕ เพื่อปิด</p>
+      ${D.popups.map((p) => `<div class="card"><div class="row"><span>${thumb(p.image_url, '🖼️')} <b>${esc(p.title || '(ไม่มีหัวข้อ)')}</b></span>${sw('data-popactive', p.id, p.is_active, 'เปิด')}</div>
+        <div class="muted">${p.show_mode === 'always' ? 'แสดงทุกครั้งที่เข้าเว็บ' : 'แสดงครั้งเดียวต่อ Session'} · ${p.show_snooze ? `ติ๊กพักได้ ${p.snooze_minutes} นาที` : 'ไม่มีช่องพัก'} · หน่วง ${p.delay_seconds} วินาที${p.starts_at ? ` · เริ่ม ${fmtDate(p.starts_at)}` : ''}${p.ends_at ? ` · ถึง ${fmtDate(p.ends_at)}` : ''}</div>
+        <div class="row"><span></span><span><button class="alt" data-act="poppreview" data-id="${p.id}">👁 ดูตัวอย่าง</button> <button class="alt" data-act="popedit" data-id="${p.id}">แก้ไข</button> <button class="danger" data-act="popdel" data-id="${p.id}">ลบ</button></span></div></div>`).join('') || '<p class="muted">ยังไม่มี Popup</p>'}`;
   },
   // ---------- เสียงแจ้งเตือน ----------
   async alerts() {
@@ -363,7 +384,8 @@ function openProduct(id) {
     <label>จำนวนในสต็อก<input name="stock" type="number" min="0" step="1" required value="${esc(p.stock ?? 0)}"></label>
     <label>รูปสินค้า (JPG/PNG ไม่เกิน 5 MB)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
     <label class="switch"><input name="feat" type="checkbox" ${p.is_featured ? 'checked' : ''}> สินค้าแนะนำ (ขึ้นหน้าแรก)</label><br>
-    <label class="switch"><input name="active" type="checkbox" ${p.is_active === false ? '' : 'checked'}> แสดงในหน้าร้าน</label><p><button>บันทึกสินค้า</button></p></form>`);
+    <label class="switch"><input name="redeem" type="checkbox" ${p.redeem_only ? 'checked' : ''}> 🎁 สินค้าสำหรับแลกรางวัลเท่านั้น (ไม่ขายหน้าร้าน ใช้เป็นของรางวัลบัตรสะสม/แลกคะแนน)</label><br>
+    <label class="switch"><input name="active" type="checkbox" ${p.is_active === false ? '' : 'checked'}> เปิดใช้งาน (สินค้าแลกต้องเปิดไว้ด้วย)</label><p><button>บันทึกสินค้า</button></p></form>`);
 }
 // สินค้าชุด: เลือกสินค้าที่มีอยู่ ราคา/สต็อกคำนวณจากส่วนประกอบ
 function openBundle(id, draft) {
@@ -422,6 +444,32 @@ function openProgram(id, draft) {
     <p class="muted">เช่น "ซื้อน้ำดิบทุก 1 ชิ้น ได้ 1 ดวง" หรือ "ซื้อทุก 100 บาท ได้ 1 ดวง" · แสตมป์เข้าเมื่อออเดอร์สำเร็จ</p>
     <label class="switch"><input name="active" type="checkbox" ${p.is_active ? 'checked' : ''}> เปิดใช้งาน</label><p><button>บันทึก</button></p></form>`);
   $('#modal form').rulesDraft = () => [...document.querySelectorAll('#rules .card')].map((c) => ({ type: c.querySelector('[name=rt]').value, product_id: Number(c.querySelector('[name=rp]').value) || null, per_qty: Number(c.querySelector('[name=rq]').value) || 1, per_baht: Number(c.querySelector('[name=rb]').value) || 100, stamps: Number(c.querySelector('[name=rs]').value) || 1 }));
+}
+function openPrize(id) {
+  const r = D.pointRewards.find((x) => x.id == id) || { is_active: true, points_cost: 50 };
+  const singles = D.products.filter((x) => x.kind === 'single');
+  modal(`<form data-form="prize" data-id="${r.id || ''}"><h3>${r.id ? 'แก้ไขของรางวัล' : 'เพิ่มของรางวัลแลกคะแนน'}</h3>
+    <label>ชื่อรายการ<input name="title" required maxlength="80" value="${esc(r.title)}" placeholder="เช่น แลกน้ำดิบฟรี 1 ขวด"></label>
+    <label>สินค้าที่แลกได้<select name="product">${singles.map((x) => `<option value="${x.id}" ${x.id === r.product_id ? 'selected' : ''}>${esc(x.name)}${x.redeem_only ? ' (สำหรับแลก)' : ''}</option>`).join('')}</select></label>
+    <label>ใช้กี่คะแนนต่อ 1 ชิ้น<input name="cost" type="number" min="1" max="1000000" step="1" required value="${esc(r.points_cost)}"></label>
+    <label class="switch"><input name="active" type="checkbox" ${r.is_active ? 'checked' : ''}> เปิดให้แลก</label><p><button>บันทึก</button></p></form>`);
+}
+function openPopup(id) {
+  const p = D.popups.find((x) => x.id == id) || { is_active: true, show_mode: 'session', snooze_minutes: 10, show_snooze: true, delay_seconds: 0 };
+  modal(`<form data-form="popup" data-id="${p.id || ''}"><h3>${p.id ? 'แก้ไข Popup' : 'เพิ่ม Popup'}</h3>
+    <label>รูปโปรโมชั่น (JPG/PNG ไม่เกิน 5 MB) ${p.image_url ? '— มีรูปอยู่แล้ว เลือกใหม่เพื่อเปลี่ยน' : '(จำเป็น)'}<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    ${safeUrl(p.image_url) ? `<p class="center"><img src="${esc(safeUrl(p.image_url))}" alt="" style="max-width:100%;max-height:160px;object-fit:contain"></p>` : ''}
+    <label>หัวข้อ (ไม่บังคับ)<input name="title" maxlength="100" value="${esc(p.title)}"></label>
+    <label>ข้อความ (ไม่บังคับ)<textarea name="body" rows="3" maxlength="500">${esc(p.body)}</textarea></label>
+    <label>ลิงก์เมื่อกดรูป/ปุ่ม (https ไม่บังคับ)<input name="link" type="url" maxlength="500" value="${esc(p.link_url)}" placeholder="https://..."></label>
+    <label>ข้อความปุ่ม (ไม่บังคับ ใช้คู่กับลิงก์)<input name="btn" maxlength="30" value="${esc(p.button_text)}" placeholder="ดูโปรโมชั่น"></label>
+    <label>รูปแบบการแสดง<select name="mode"><option value="session" ${p.show_mode !== 'always' ? 'selected' : ''}>ครั้งเดียวต่อ Session (เปิดแท็บ/เบราว์เซอร์ใหม่จึงแสดงอีก)</option><option value="always" ${p.show_mode === 'always' ? 'selected' : ''}>ทุกครั้งที่เข้า/รีเฟรชหน้าเว็บ</option></select></label>
+    <label class="switch"><input name="snz" type="checkbox" ${p.show_snooze ? 'checked' : ''}> แสดงช่องติ๊ก "ไม่ต้องแสดงอีก ... นาที"</label>
+    <label>พักการแสดงกี่นาที (ค่าที่แก้ใหม่มีผลกับการพักครั้งถัดไป ไม่กระทบคนที่พักไว้แล้ว)<input name="mins" type="number" min="1" max="10080" step="1" required value="${esc(p.snooze_minutes)}"></label>
+    <label>ข้อความช่องติ๊ก (ไม่บังคับ ใช้ {n} แทนจำนวนนาที)<input name="slabel" maxlength="100" value="${esc(p.snooze_label)}" placeholder="ไม่ต้องแสดงโปรโมชั่นนี้อีก {n} นาที"></label>
+    <label>หน่วงก่อนแสดง (วินาที)<input name="delay" type="number" min="0" max="60" step="1" required value="${esc(p.delay_seconds)}"></label>
+    <div class="filters"><label>เริ่มแสดง (ไม่บังคับ)<input name="from" type="datetime-local" value="${toLocal(p.starts_at)}"></label><label>หยุดแสดง (ไม่บังคับ)<input name="to" type="datetime-local" value="${toLocal(p.ends_at)}"></label></div>
+    <label class="switch"><input name="active" type="checkbox" ${p.is_active ? 'checked' : ''}> เปิดใช้งาน</label><p><button>บันทึก</button></p></form>`);
 }
 function openNews(id) {
   const n = D.news.find((x) => x.id == id) || { is_active: true };
@@ -547,6 +595,11 @@ document.addEventListener('click', async (e) => {
   else if (act === 'delbanner' && confirm('ลบแบนเนอร์นี้?')) { check(await db.from('banners').delete().eq('id', id)); toast('ลบแล้ว'); views.store(); }
   else if (act === 'slip') { const w = window.open(''); const d = check(await db.storage.from('slips').createSignedUrl(id, 60)); w.location = d.signedUrl; }
   else if (act === 'newsedit') openNews(id);
+  else if (act === 'prize') { if (!D.products.some((x) => x.kind === 'single')) return toast('ต้องมีสินค้าก่อน', true); openPrize(id); }
+  else if (act === 'prizedel' && confirm('ลบของรางวัลนี้? (ประวัติการแลกเดิมยังอยู่)')) { check(await db.from('point_rewards').delete().eq('id', id)); toast('ลบแล้ว'); views.loyalty(); }
+  else if (act === 'popedit') openPopup(id);
+  else if (act === 'popdel' && confirm('ลบ Popup นี้?')) { check(await db.from('promo_popups').delete().eq('id', id)); toast('ลบแล้ว'); views.popup(); }
+  else if (act === 'poppreview') { const p = D.popups.find((x) => x.id == id); if (p) showPromo(p, { preview: true }); }
   else if (act === 'newsdel' && confirm('ลบข่าวนี้?')) { check(await db.from('news').delete().eq('id', id)); toast('ลบแล้ว'); views.news(); }
   else if (act === 'newspush') {
     if (!confirm('ส่งข่าวนี้ทาง LINE ให้ลูกค้าที่เปิดรับแจ้งเตือนทุกคน? (นับเป็นข้อความ push ของ LINE OA) ส่งแล้วยกเลิกไม่ได้')) return;
@@ -616,6 +669,8 @@ document.addEventListener('change', async (e) => {
   else if (d.active) await upd('products', d.active, { is_active: el.checked }, el.checked ? 'แสดงสินค้าแล้ว' : 'ซ่อนสินค้าแล้ว', () => { el.checked = !el.checked; });
   else if (d.cactive) await upd('coupons', d.cactive, { is_active: el.checked }, el.checked ? 'เปิดโปรโมชั่นแล้ว' : 'ปิดโปรโมชั่นแล้ว', () => { el.checked = !el.checked; });
   else if (d.feat) await upd('products', d.feat, { is_featured: el.checked }, el.checked ? 'ตั้งเป็นสินค้าแนะนำแล้ว' : 'เอาออกจากสินค้าแนะนำแล้ว', () => { el.checked = !el.checked; });
+  else if (d.pactive) await upd('point_rewards', d.pactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
+  else if (d.popactive) await upd('promo_popups', d.popactive, { is_active: el.checked }, el.checked ? 'เปิด Popup แล้ว' : 'ปิด Popup แล้ว', () => { el.checked = !el.checked; });
   else if (d.nactive) await upd('news', d.nactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
   else if (d.wactive) await upd('welcome_messages', d.wactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
   else if (['sndOn', 'sndKind', 'sndVol'].includes(el.id)) saveSound({ on: $('#sndOn').checked, kind: $('#sndKind').value, vol: Number($('#sndVol').value) });
@@ -645,7 +700,7 @@ document.addEventListener('submit', async (e) => {
         tiers.push({ min_qty: Number(m[1]), price: Number(m[2]) });
       }
       if (new Set(tiers.map((t) => t.min_qty)).size !== tiers.length) return toast('มีจำนวนซ้ำกันในราคาตามจำนวน', true);
-      const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price: f.price.value, stock: f.stock.value, is_active: f.active.checked, is_featured: f.feat.checked, badge: f.badge.value.trim() || null };
+      const row = { name: f.n.value, description: f.d.value, category_id: f.cat.value || null, price: f.price.value, stock: f.stock.value, is_active: f.active.checked, is_featured: f.feat.checked, redeem_only: f.redeem.checked, badge: f.badge.value.trim() || null };
       let groups; try { groups = parseOpts(f.opts.value); } catch (er) { return toast(er.message, true); }
       if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0]);
       const saved = check(await (id ? db.from('products').update(row).eq('id', id).select().single() : db.from('products').insert(row).select().single()));
@@ -715,6 +770,19 @@ document.addEventListener('submit', async (e) => {
       if (f.logo.files[0]) row.logo_url = await upload('product-images', f.logo.files[0], 'logo-'); else if (f.nologo?.checked) row.logo_url = null;
       check(await db.from('shop_settings').update(row).eq('id', true));
       applyTheme(f.color.value); toast('บันทึกแล้ว');
+    } else if (kind === 'prize') {
+      const row = { title: f.title.value.trim(), product_id: Number(f.product.value), points_cost: Number(f.cost.value), is_active: f.active.checked };
+      check(await (id ? db.from('point_rewards').update(row).eq('id', id) : db.from('point_rewards').insert(row)));
+      $('#modal').close(); toast('บันทึกของรางวัลแล้ว'); views.loyalty();
+    } else if (kind === 'popup') {
+      const old = D.popups.find((x) => x.id == id);
+      const row = { title: f.title.value.trim() || null, body: f.body.value.trim() || null, link_url: f.link.value.trim() || null, button_text: f.btn.value.trim() || null,
+        show_mode: f.mode.value, show_snooze: f.snz.checked, snooze_minutes: Number(f.mins.value), snooze_label: f.slabel.value.trim() || null,
+        delay_seconds: Number(f.delay.value), starts_at: fromLocal(f.from.value), ends_at: fromLocal(f.to.value), is_active: f.active.checked };
+      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'promo-'); else if (old?.image_url) row.image_url = old.image_url;
+      else return toast('กรุณาเลือกรูปโปรโมชั่น', true);
+      check(await (id ? db.from('promo_popups').update(row).eq('id', id) : db.from('promo_popups').insert(row)));
+      $('#modal').close(); toast('บันทึก Popup แล้ว'); views.popup();
     } else if (kind === 'news') {
       const row = { title: f.title.value.trim(), body: f.body.value.trim() || null, is_pinned: f.pin.checked, is_active: f.active.checked };
       if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'news-'); else if (f.noimg?.checked) row.image_url = null;
