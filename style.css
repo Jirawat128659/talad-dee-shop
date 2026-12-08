@@ -144,3 +144,17 @@ fieldset legend{padding:0 6px}
 .tl .now i{background:#fff;border:2px solid var(--brand);color:var(--brand)}
 .tl .bad i{background:#e11d48;color:#fff}.tl .bad{color:#b91c1c}
 .tl span{font-size:.66rem;color:var(--muted)}
+/* ประกาศวิ่ง */
+#announce{padding:7px 0;overflow:hidden}
+.mq{position:relative;overflow:hidden;height:1.6em;line-height:1.6}
+.mqt{position:absolute;left:0;top:0;white-space:nowrap;will-change:transform}
+/* โปรโมชั่นป๊อปอัป */
+.promo{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:#0000;transition:background .3s}
+.promo.show{background:#000a}
+.promo-box{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;max-height:94vh;opacity:0;transform:scale(.85);transition:opacity .3s,transform .3s}
+.promo.show .promo-box{opacity:1;transform:none}
+.promo-box img{display:block;max-width:min(94vw,520px);max-height:68vh;width:auto;height:auto;object-fit:contain;border-radius:14px}
+.promo-x{position:absolute;top:-12px;right:-12px;width:34px;height:34px;padding:0;border-radius:50%;background:#fff;color:#111;box-shadow:0 2px 8px #0005}
+.promo-t{margin:0;text-align:center;color:#fff;font-weight:600}
+.promo-skip{display:flex;gap:6px;align-items:center;justify-content:center;color:#fff;font-size:.8rem;cursor:pointer;margin:0}
+.promo-skip input{width:auto;margin:0}
