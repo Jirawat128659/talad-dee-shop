@@ -184,12 +184,23 @@ const views = {
       <form class="card" data-form="shopinfo"><h3>📣 ประกาศ ข้อมูลร้าน และค่าส่งฟรี</h3>
         <label>ข้อความประกาศแถบบนสุดของหน้าร้าน (เว้นว่าง = ไม่แสดง)<input name="ann" maxlength="200" value="${esc(s.announce_text)}" placeholder="เช่น วันนี้ส่งฟรีเมื่อซื้อครบ 300 บาท!"></label>
         <div class="filters"><label>สีพื้นแถบประกาศ<input name="ac" type="color" value="${col(s.announce_color, '#fef3c7')}"></label><label>สีตัวอักษร<input name="at" type="color" value="${col(s.announce_text_color, '#92400e')}"></label></div>
+        <div class="filters"><label>ขนาดตัวอักษร (px)<input name="asz" type="number" min="10" max="40" step="1" value="${esc(s.announce_size ?? 15)}"></label>
+        <label>ความเร็วเลื่อน (px/วินาที)<input name="asp" type="number" min="10" max="400" step="5" value="${esc(s.announce_speed ?? 80)}"></label>
+        <label>หยุดให้อ่านก่อนเลื่อน (วินาที)<input name="apz" type="number" min="0" max="30" step="0.5" value="${esc(s.announce_pause ?? 2)}"></label></div>
         <label>เกี่ยวกับร้าน (สั้นๆ)<textarea name="about" rows="2" maxlength="500">${esc(s.shop_about)}</textarea></label>
         <label>เวลาเปิด-ปิด<input name="hours" maxlength="100" value="${esc(s.shop_hours)}" placeholder="เช่น ทุกวัน 08:00 - 20:00"></label>
         <label>เบอร์โทรร้าน<input name="phone" maxlength="30" value="${esc(s.contact_phone)}"></label>
         <label>LINE ID ร้าน (เช่น @tarad-dee)<input name="lineid" maxlength="60" value="${esc(s.line_id)}"></label>
         <label>ส่งฟรีเมื่อซื้อครบ (บาท) เว้นว่าง = ไม่มี · ไม่มีผลกับที่อยู่ที่ตั้งค่าส่งไว้เอง<input name="freemin" type="number" min="1" step="0.01" value="${esc(s.free_shipping_min)}"></label>
         <label class="switch"><input name="note" type="checkbox" ${s.order_note_enabled ? 'checked' : ''}> ให้ลูกค้าพิมพ์หมายเหตุถึงร้านตอนสั่ง</label><p><button>บันทึก</button></p></form>
+      <form class="card" data-form="popup"><h3>🖼️ ป๊อปอัปโปรโมชั่น</h3>
+        <label class="switch"><input name="on" type="checkbox" ${s.popup_enabled ? 'checked' : ''}> เปิดใช้งานป๊อปอัป</label>
+        <div class="row">${thumb(s.popup_image_url, '🖼️')}<label style="flex:1">รูปโปรโมชั่น (JPG/PNG/WebP ไม่เกิน 5 MB)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label></div>
+        ${s.popup_image_url ? '<label class="switch"><input name="noimg" type="checkbox"> ลบรูปเดิม</label>' : ''}
+        <label>ข้อความใต้รูป (ไม่บังคับ)<input name="text" maxlength="200" value="${esc(s.popup_text)}"></label>
+        <label>รูปแบบการแสดง<select name="mode"><option value="always" ${s.popup_mode !== 'session' ? 'selected' : ''}>ทุกครั้งที่เข้าหน้าเว็บ</option><option value="session" ${s.popup_mode === 'session' ? 'selected' : ''}>ครั้งเดียวต่อ Session</option></select></label>
+        <label>เวลาพักเมื่อลูกค้าติ๊ก "ไม่ต้องแสดงอีก" (นาที)<input name="snooze" type="number" min="1" max="10080" step="1" required value="${esc(s.popup_snooze_min ?? 10)}"></label>
+        <button>บันทึก</button></form>
       <form class="card" data-form="payment"><h3>💳 ช่องทางชำระเงิน (แสดงให้ลูกค้าตอนโอน)</h3>
         <div class="row">${thumb(s.payment_qr_url, '🔳')}<label style="flex:1">รูป QR Code รับเงิน (JPG/PNG ไม่เกิน 5 MB)<input name="qr" type="file" accept="image/jpeg,image/png,image/webp"></label></div>
         ${s.payment_qr_url ? '<label class="switch"><input name="noqr" type="checkbox"> ลบ QR เดิม</label>' : ''}
@@ -721,10 +732,17 @@ document.addEventListener('submit', async (e) => {
       check(await (id ? db.from('news').update(row).eq('id', id) : db.from('news').insert(row)));
       $('#modal').close(); toast('บันทึกข่าวแล้ว'); views.news();
     } else if (kind === 'shopinfo') {
-      check(await db.from('shop_settings').update({ announce_text: f.ann.value.trim() || null, announce_color: f.ac.value, announce_text_color: f.at.value,
+      check(await db.from('shop_settings').update({ announce_text: f.ann.value.trim() || null, announce_color: f.ac.value, announce_text_color: f.at.value, announce_size: Number(f.asz.value) || 15, announce_speed: Number(f.asp.value) || 80, announce_pause: Math.max(0, Number(f.apz.value) || 0),
         shop_about: f.about.value.trim() || null, contact_phone: f.phone.value.trim() || null, line_id: f.lineid.value.trim() || null, shop_hours: f.hours.value.trim() || null,
         free_shipping_min: num(f.freemin.value), order_note_enabled: f.note.checked }).eq('id', true));
       toast('บันทึกแล้ว'); views.store();
+    } else if (kind === 'popup') {
+      const row = { popup_enabled: f.on.checked, popup_text: f.text.value.trim() || null, popup_mode: f.mode.value, popup_snooze_min: Math.max(1, Math.floor(Number(f.snooze.value)) || 10) };
+      const file = f.image.files[0];
+      if (file) { if (file.size > 5 * 1024 * 1024) return toast('รูปใหญ่เกิน 5 MB', true); row.popup_image_url = await upload('product-images', file, 'popup-'); }
+      else if (f.noimg?.checked) row.popup_image_url = null;
+      if (row.popup_enabled && !file && (!D.settings.popup_image_url || f.noimg?.checked)) toast('ยังไม่ได้อัปโหลดรูป ป๊อปอัปจะยังไม่แสดง', true);
+      check(await db.from('shop_settings').update(row).eq('id', true)); toast('บันทึกป๊อปอัปแล้ว'); views.store();
     } else if (kind === 'payment') {
       const row = { bank_name: f.bank.value.trim() || null, bank_account: f.acc.value.trim() || null, bank_account_name: f.accname.value.trim() || null, promptpay_id: f.pp.value.trim() || null, order_prefix: f.prefix.value.trim().toUpperCase() };
       if (f.qr.files[0]) row.payment_qr_url = await upload('product-images', f.qr.files[0], 'qr-'); else if (f.noqr?.checked) row.payment_qr_url = null;
