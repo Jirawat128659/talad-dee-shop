@@ -121,3 +121,26 @@ img.qr{max-width:260px;margin:auto;display:block}
 .stampcard{border-radius:12px;padding:12px 14px;margin-bottom:6px;font-size:.95rem}
 .stampcard b{font-size:1.15rem;display:block}
 .nowrap{white-space:nowrap}
+/* v5 */
+.pill.hot{background:#e11d48;color:#fff}
+fieldset{border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:6px 10px}
+fieldset legend{padding:0 6px}
+#announce{padding:7px 12px;text-align:center;font-size:.92rem;font-weight:600}
+.newsrow{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;margin-bottom:12px}
+.newsrow .news{flex:0 0 220px;margin:0}
+.newsgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.news{cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:0;overflow:hidden}
+.news>*:not(.pic){margin:0 12px}.news>*:last-child{margin-bottom:12px}.news .pic{aspect-ratio:16/9}
+.reward{background:linear-gradient(120deg,#fef3c7,#fde68a);border:1px solid #f59e0b;border-radius:12px;padding:10px 12px;margin:8px 0;display:flex;flex-direction:column;gap:4px;color:#78350f}
+.reward .muted{color:#92400e}
+.shopfoot{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:16px;display:flex;flex-direction:column;gap:4px;font-size:.92rem}
+.shopfoot b{font-size:1.05rem}
+.tl{display:flex;justify-content:space-between;gap:4px;margin:10px 0;font-size:.74rem;text-align:center}
+.tl>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--muted);position:relative}
+.tl>div::before{content:"";position:absolute;top:13px;left:-50%;width:100%;height:3px;background:var(--line);z-index:0}
+.tl>div:first-child::before{display:none}
+.tl i{font-style:normal;width:28px;height:28px;border-radius:50%;background:var(--line);color:#6b7280;display:flex;align-items:center;justify-content:center;font-weight:700;position:relative;z-index:1}
+.tl .done{color:var(--ink)}.tl .done i{background:var(--brand);color:#fff}.tl .done::before{background:var(--brand)}
+.tl .now i{background:#fff;border:2px solid var(--brand);color:var(--brand)}
+.tl .bad i{background:#e11d48;color:#fff}.tl .bad{color:#b91c1c}
+.tl span{font-size:.66rem;color:var(--muted)}
