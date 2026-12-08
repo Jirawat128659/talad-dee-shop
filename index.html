@@ -7,13 +7,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="announce" hidden></div>
 <header class="navbar">
   <button class="ghost" data-act="menu" aria-label="เมนู">☰</button>
   <div class="brand"><span id="logo" aria-hidden="true">🛍️</span><span id="shopName">ตลาดดี</span></div>
   <span id="auth"></span>
   <div class="searchrow"><input id="search" type="search" placeholder="🔍 ค้นหาสินค้าที่ต้องการ..." aria-label="ค้นหาสินค้า"></div>
 </header>
+<div id="announce" hidden></div>
 <aside class="sidebar" id="side" aria-label="เมนู"></aside>
 <div class="backdrop" id="backdrop" data-act="closeside" hidden></div>
 <main id="view">กำลังโหลด...</main>
@@ -62,17 +62,6 @@ const qtyOf = (pid) => Object.values(cart).filter((l) => l.pid === pid).reduce((
 const optById = (id) => { for (const gs of Object.values(optGroups)) for (const g of gs) { const o = g.options.find((x) => x.id === id); if (o) return { ...o, group: g.name }; } return null; };
 const extraOf = (l) => l.opts.reduce((a, id) => a + Number(optById(id)?.price_delta || 0), 0);
 const optText = (l) => l.opts.map((id) => optById(id)).filter(Boolean).map((o) => `${o.group}: ${o.name}`).join(', ');
-// ตัวเลือกที่ผูกกับสินค้าในระบบ: จำนวนที่สั่งได้สูงสุดตามสต็อกของสินค้านั้น (ไม่รู้สต็อก = ให้เซิร์ฟเวอร์ตรวจ)
-const optStock = (o) => { const p = o.linked_product_id && products.find((x) => x.id === o.linked_product_id); return p ? Math.floor(p.stock / (o.link_qty || 1)) : Infinity; };
-// ตรวจสต็อกทั้งตะกร้า รวมสินค้าที่ถูกใช้เป็นตัวเลือก คืนค่า [รหัสสินค้า, จำนวนที่ใช้] ตัวแรกที่เกินสต็อก
-const overStock = (c) => {
-  const use = {};
-  for (const l of Object.values(c)) {
-    use[l.pid] = (use[l.pid] || 0) + l.qty;
-    for (const id of l.opts) { const o = optById(id); if (o?.linked_product_id) use[o.linked_product_id] = (use[o.linked_product_id] || 0) + (o.link_qty || 1) * l.qty; }
-  }
-  return Object.entries(use).find(([id, n]) => { const p = products.find((x) => x.id === Number(id)); return p && n > p.stock; });
-};
 // ราคาของรายการในตะกร้า (ต้องตรงกับฐานข้อมูล)
 const cartLines = () => Object.entries(cart).map(([key, l]) => ({ key, l, p: products.find((x) => x.id === l.pid) })).filter((x) => x.p).map((x) => ({ ...x, line: lineTotal(x.p, x.l.qty) + x.l.qty * extraOf(x.l) }));
 const saveCart = () => {
@@ -102,70 +91,6 @@ const needLogin = () => '<p class="center">เข้าสู่ระบบด�
 const feeFor = (a) => (a && a.shipping_fee != null ? Number(a.shipping_fee) : Number(settings.shipping_fee || 0));
 const pname = (id) => products.find((p) => p.id == id)?.name || `สินค้า #${id}`;
 
-// ---------- ประกาศข้อความวิ่ง ----------
-let annSig = '', annRun = 0;
-function drawAnnounce() {
-  const s = settings, an = $('#announce');
-  const sig = JSON.stringify([s.announce_text, s.announce_color, s.announce_text_color, s.announce_size, s.announce_speed, s.announce_pause]);
-  if (sig === annSig) return; annSig = sig;
-  const token = ++annRun;
-  if (!s.announce_text) { an.hidden = true; an.textContent = ''; return; }
-  const ok = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
-  an.hidden = false; an.innerHTML = '<div class="mq"><span class="mqt"></span></div>';
-  an.style.background = ok(s.announce_color, '#fef3c7'); an.style.color = ok(s.announce_text_color, '#92400e');
-  an.style.fontSize = Math.min(40, Math.max(10, Number(s.announce_size) || 15)) + 'px';
-  const box = an.firstChild, el = box.firstChild; el.textContent = s.announce_text;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { box.style.height = 'auto'; box.style.textAlign = 'center'; Object.assign(el.style, { position: 'static', whiteSpace: 'normal' }); return; }
-  const speed = Math.max(10, Number(s.announce_speed) || 80), pause = Math.max(0, Number(s.announce_pause ?? 2)) * 1000;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const move = async (from, to) => {
-    el.style.transform = `translateX(${from}px)`;
-    const a = el.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], { duration: Math.abs(from - to) / speed * 1000, easing: 'linear' });
-    await a.finished.catch(() => {});
-    el.style.transform = `translateX(${to}px)`;
-  };
-  (async () => {
-    let first = true;
-    while (token === annRun) {
-      const bw = box.clientWidth, tw = el.offsetWidth, rest = tw < bw ? (bw - tw) / 2 : 0;
-      if (first) el.style.transform = `translateX(${rest}px)`; else await move(bw, rest); // เข้าจากขวา
-      first = false;
-      await sleep(pause);                       // หยุดให้อ่านข้อความเต็ม
-      if (token !== annRun) break;
-      await move(rest, -tw);                    // เลื่อนขวา → ซ้าย จนหายหมด
-    }
-  })();
-}
-// ---------- โปรโมชั่นป๊อปอัป ----------
-function showPromo() {
-  const s = settings, img = safeUrl(s.popup_image_url);
-  if (!s.popup_enabled || !img) return;
-  try {
-    if (Date.now() < Number(localStorage.getItem('promoUntil') || 0)) return;           // ยังอยู่ในช่วงพัก
-    if (s.popup_mode === 'session' && sessionStorage.getItem('promoSeen')) return;       // แสดงแล้วใน session นี้
-  } catch {}
-  const pre = new Image();
-  pre.onload = () => {
-    const mins = Math.max(1, Number(s.popup_snooze_min) || 10);
-    const back = document.createElement('div'); back.className = 'promo';
-    back.innerHTML = `<div class="promo-box" role="dialog" aria-modal="true" aria-label="โปรโมชั่น"><button type="button" class="promo-x" aria-label="ปิด">✕</button>
-      <img src="${esc(img)}" alt="โปรโมชั่น">${s.popup_text ? `<p class="promo-t">${esc(s.popup_text)}</p>` : ''}
-      <label class="promo-skip"><input type="checkbox"> ไม่ต้องแสดงโปรโมชั่นนี้อีก ${mins} นาที</label></div>`;
-    document.body.append(back);
-    requestAnimationFrame(() => requestAnimationFrame(() => back.classList.add('show')));
-    try { sessionStorage.setItem('promoSeen', '1'); } catch {}
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
-    function close() {
-      if (back.dataset.c) return; back.dataset.c = 1;
-      if (back.querySelector('input').checked) { try { localStorage.setItem('promoUntil', String(Date.now() + mins * 60000)); } catch {} } // เก็บเวลาหมดพัก (ใช้ค่าที่ตั้งตอนติ๊ก)
-      back.classList.remove('show'); document.removeEventListener('keydown', onKey); setTimeout(() => back.remove(), 300);
-    }
-    document.addEventListener('keydown', onKey);
-    back.addEventListener('click', (e) => { if (e.target === back || e.target.closest('.promo-x')) close(); });
-  };
-  pre.src = img;
-}
-
 // ---------- โหลดข้อมูล ----------
 async function loadShop() {
   const r = await Promise.all([
@@ -184,18 +109,14 @@ async function loadShop() {
   optGroups = {}; r[9].forEach((g) => (optGroups[g.product_id] ||= []).push({ ...g, options: (g.product_options || []).filter((o) => o.is_active).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id) }));
   if (sort === 'custom' || !SORTS[sort]) sort = SORTS[settings.default_sort] ? settings.default_sort : 'custom';
   applyTheme(settings.theme_color);
-  drawAnnounce();
+  const an = $('#announce');
+  if (settings.announce_text) { an.hidden = false; an.textContent = settings.announce_text; an.style.background = settings.announce_color || '#fef3c7'; an.style.color = settings.announce_text_color || '#92400e'; } else an.hidden = true;
   $('#shopName').textContent = settings.shop_name; document.title = settings.shop_name;
   const lg = safeUrl(settings.logo_url);
   $('#logo').innerHTML = lg ? `<img class="logo" src="${esc(lg)}" alt="">` : '🛍️';
   for (const [key, l] of Object.entries(cart)) {
     const p = products.find((x) => x.id === l.pid);
-    if (!p || p.stock < 1 || l.opts.some((id) => !optById(id))) delete cart[key];
-    else {
-      l.qty = Math.min(l.qty, p.stock);
-      for (const id of l.opts) { const o = optById(id); l.qty = Math.min(l.qty, optStock(o)); }
-      if (l.qty < 1) delete cart[key];
-    }
+    if (!p || p.stock < 1 || l.opts.some((id) => !optById(id))) delete cart[key]; else l.qty = Math.min(l.qty, p.stock);
   }
   saveCart();
 }
@@ -459,8 +380,8 @@ function pickOptions(pid) {
   const p = products.find((x) => x.id === pid), gs = optGroups[pid] || [];
   modal(`${safeUrl(p.image_url) ? `<img class="hero" src="${esc(safeUrl(p.image_url))}" alt="">` : ''}<h3>${esc(p.name)}</h3><b class="price">${baht(p.price)}</b>
     <div id="optForm">${gs.map((g) => `<fieldset><legend><b>${esc(g.name)}</b> <span class="muted">${g.is_required ? '(จำเป็น)' : '(ไม่บังคับ)'}${g.is_multi ? ' เลือกได้หลายอย่าง' : ''}</span></legend>
-      ${g.options.map((o, i) => `<label class="addr"><input type="${g.is_multi ? 'checkbox' : 'radio'}" name="g${g.id}" data-g="${g.id}" data-d="${Number(o.price_delta)}" value="${o.id}" ${optStock(o) < 1 ? 'disabled' : !g.is_multi && g.is_required && i === g.options.findIndex((z) => optStock(z) >= 1) ? 'checked' : ''}>
-        <span>${esc(o.name)}${optStock(o) < 1 ? ' <span class="pill">หมด</span>' : optStock(o) <= 5 ? ` <span class="muted">(เหลือ ${optStock(o)})</span>` : ''}${Number(o.price_delta) ? ` <span class="muted">${o.price_delta > 0 ? '+' : '−'}${baht(Math.abs(o.price_delta))}</span>` : ''}</span></label>`).join('')}</fieldset>`).join('')}</div>
+      ${g.options.map((o, i) => `<label class="addr"><input type="${g.is_multi ? 'checkbox' : 'radio'}" name="g${g.id}" data-g="${g.id}" data-d="${Number(o.price_delta)}" value="${o.id}" ${!g.is_multi && g.is_required && i === 0 ? 'checked' : ''}>
+        <span>${esc(o.name)}${Number(o.price_delta) ? ` <span class="muted">${o.price_delta > 0 ? '+' : '−'}${baht(Math.abs(o.price_delta))}</span>` : ''}</span></label>`).join('')}</fieldset>`).join('')}</div>
     <div class="row"><span>จำนวน</span><span><button type="button" class="alt" data-act="optqty" data-d="-1">−</button> <input id="optQty" type="number" min="1" value="1" style="width:64px;margin:0;text-align:center"> <button type="button" class="alt" data-act="optqty" data-d="1">+</button></span></div>
     <p><button data-act="optadd" data-id="${p.id}" id="optBtn">ใส่ตะกร้า</button></p>`);
   $('#optForm').addEventListener('change', (e) => {
@@ -606,12 +527,12 @@ document.addEventListener('click', async (e) => {
   else if (act === 'add') {
     const p = products.find((x) => x.id == id);
     if (optGroups[p.id]?.length) return pickOptions(p.id);
-    { const key = lineKey(p.id, []); if (overStock({ ...cart, [key]: { pid: p.id, opts: [], qty: (cart[key]?.qty || 0) + 1 } })) return toast('สินค้ามีไม่พอ', true); }
+    if (qtyOf(p.id) >= p.stock) return toast('สินค้ามีไม่พอ', true);
     addToCart(p.id, [], 1); toast('เพิ่มใส่ตะกร้าแล้ว');
   }
   else if (act === 'inc') {
     const l = cart[id]; if (!l) return;
-    if (overStock({ ...cart, [id]: { ...l, qty: l.qty + 1 } })) toast('สินค้ามีไม่พอ', true); else { l.qty++; saveCart(); }
+    if (qtyOf(l.pid) >= (products.find((x) => x.id === l.pid)?.stock || 0)) toast('สินค้ามีไม่พอ', true); else { l.qty++; saveCart(); }
     render();
   }
   else if (act === 'dec') { if (cart[id] && --cart[id].qty < 1) delete cart[id]; saveCart(); render(); }
@@ -624,7 +545,7 @@ document.addEventListener('click', async (e) => {
       opts.push(...picked);
     }
     const qty = Math.max(1, Number($('#optQty').value) || 1), p = products.find((x) => x.id === pid);
-    const key = lineKey(pid, opts); if (overStock({ ...cart, [key]: { pid, opts, qty: (cart[key]?.qty || 0) + qty } })) return toast('สินค้ามีไม่พอ', true);
+    if (qtyOf(pid) + qty > p.stock) return toast('สินค้ามีไม่พอ', true);
     addToCart(pid, opts, qty); $('#modal').close(); toast('เพิ่มใส่ตะกร้าแล้ว');
   }
   else if (act === 'reorder') {
@@ -705,7 +626,6 @@ document.addEventListener('submit', async (e) => {
   drawAuth(); drawSide();
   const hash = decodeURIComponent(location.hash.slice(1));
   await go(pages[hash] && hash !== 'cart' ? hash : 'home');
-  showPromo();
 })();
 </script>
 </body>
