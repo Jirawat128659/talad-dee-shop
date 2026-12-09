@@ -21,7 +21,7 @@
   <button data-act="go" data-id="home"><b>🏠</b>หน้าแรก</button>
   <button data-act="go" data-id="products"><b>🔍</b>สินค้า</button>
   <button data-act="go" data-id="cart"><b>🛒</b>ตะกร้า<span class="badge" id="count" hidden>0</span></button>
-  <button data-act="go" data-id="orders"><b>📦</b>คำสั่งซื้อ</button>
+  <button data-act="go" data-id="orders"><b>📦</b>คำสั่งซื้อ<span class="badge" id="ocount" hidden>0</span></button>
   <button data-act="go" data-id="account"><b>👤</b>บัญชี</button>
 </nav>
 <dialog id="modal"></dialog>
@@ -31,7 +31,7 @@
 <script>
 let user = null, profile = null, role = null, settings = {};
 let products = [], categories = [], banners = [], welcomes = [], tiers = {}, parts = {}, programs = [], rules = [], optGroups = {}, news = [];
-let orders = [], addresses = [], stampBal = {}, pointsLog = [], pointRewards = [], redemptions = [], promos = [];
+let orders = [], addresses = [], stampBal = {}, pointsLog = [], pointRewards = [], redemptions = [], promos = [], couponList = [], wheel = null, wheelRot = 0, spinning = false;
 let cart = {}, coupon = { code: '' }, usePoints = 0, rewards = [], addrId = null, pay = 'transfer', orderNote = '';
 let page = 'home', cat = null, sort = 'custom', query = '', accTab = 'info', ordSort = { k: 'id', dir: -1 };
 let ordTab = 'pay';
@@ -74,15 +74,18 @@ const saveCart = () => {
 const rwDefs = () => [
   ...programs.map((p) => ({ type: 'stamp', id: p.id, title: p.title, pid: p.reward_product_id, cost: p.stamps_needed, text: p.reward_text })),
   ...pointRewards.map((r) => ({ type: 'points', id: r.id, title: r.title, pid: r.product_id, cost: r.points_cost })),
+  ...(wheel?.wins || []).filter((w) => w.kind === 'product' && w.status === 'pending' && w.product_id).map((w) => ({ type: 'wheel', id: w.id, title: '🎡 ' + w.title, pid: w.product_id, cost: 0, unitQty: w.qty || 1 })),
 ];
+const rwUnits = (r) => (r.type === 'wheel' ? rwDef('wheel', r.id)?.unitQty || 1 : r.qty);
 const rwDef = (type, id) => rwDefs().find((d) => d.type === type && d.id === id);
 const rwIn = (type, id) => rewards.filter((r) => r.type === type && r.id === id).reduce((a, r) => a + r.qty, 0);
 const rwPointsUsed = () => rewards.filter((r) => r.type === 'points').reduce((a, r) => a + r.qty * (rwDef('points', r.id)?.cost || 0), 0);
 // จำนวนที่แลกได้อีกของรางวัลนี้ (คิดจากแสตมป์/คะแนนที่เหลือ และสต็อกที่ยังไม่ถูกใช้ในตะกร้า)
 function rwCanAdd(d) {
   const p = products.find((x) => x.id === d.pid);
-  const inCartForProduct = qtyOf(d.pid) + rewards.reduce((a, r) => a + (rwDef(r.type, r.id)?.pid === d.pid ? r.qty : 0), 0);
+  const inCartForProduct = qtyOf(d.pid) + rewards.reduce((a, r) => a + (rwDef(r.type, r.id)?.pid === d.pid ? rwUnits(r) : 0), 0);
   const stockLeft = p && p.is_active ? p.stock - inCartForProduct : 0;
+  if (d.type === 'wheel') return rwIn('wheel', d.id) || stockLeft < d.unitQty ? 0 : 1;
   const have = d.type === 'stamp' ? Math.floor((stampBal[d.id] || 0) / d.cost) - rwIn('stamp', d.id)
     : Math.floor(((profile?.points_balance || 0) - (Number(usePoints) || 0) - rwPointsUsed()) / d.cost);
   return Math.max(0, Math.min(have, stockLeft));
@@ -103,6 +106,7 @@ async function openRedeem(type, id) {
   await loadLoyalty();
   const d = rwDef(type, Number(id)), p = d && products.find((x) => x.id === d.pid);
   if (!d || !p) return toast('รางวัลนี้แลกไม่ได้แล้ว', true);
+  if (type === 'wheel') return addReward('wheel', d.id, 1);
   const max = rwCanAdd(d);
   if (!max) return toast(p.stock < 1 ? 'ของรางวัลหมดชั่วคราว' : type === 'stamp' ? 'แสตมป์ไม่พอสำหรับแลกรางวัล' : 'คะแนนไม่พอสำหรับแลกรางวัล', true);
   const unit = type === 'stamp' ? 'ดวง' : 'คะแนน';
@@ -126,8 +130,8 @@ function fixRewards() {
   for (const r of rewards) {
     const d = rwDef(r.type, r.id), p = d && products.find((x) => x.id === d.pid);
     if (!d || !p || p.stock < 1) continue;
-    const have = d.type === 'stamp' ? Math.floor((stampBal[d.id] || 0) / d.cost) : Math.floor((profile?.points_balance || 0) / d.cost);
-    const q = Math.min(r.qty, have, p.stock); if (q >= 1) keep.push({ ...r, qty: q });
+    const have = d.type === 'wheel' ? 1 : d.type === 'stamp' ? Math.floor((stampBal[d.id] || 0) / d.cost) : Math.floor((profile?.points_balance || 0) / d.cost);
+    const q = d.type === 'wheel' ? (p.stock >= d.unitQty ? 1 : 0) : Math.min(r.qty, have, p.stock); if (q >= 1) keep.push({ ...r, qty: q });
   }
   rewards = keep;
   const left = (profile?.points_balance || 0) - rwPointsUsed();
@@ -142,7 +146,7 @@ function lineTotal(p, qty) {
 }
 const tierText = (p) => (tiers[p.id] || []).map((t) => `${t.min_qty} ชิ้น ${baht(t.price)}`).join(' · ');
 const sorted = (list) => [...list].sort((a, b) => sort === 'low' ? a.price - b.price : sort === 'high' ? b.price - a.price : sort === 'new' ? b.id - a.id : (a.sort_order - b.sort_order) || (a.id - b.id));
-const addBtn = (p) => `<button data-act="add" data-id="${p.id}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'สินค้าหมด' : optGroups[p.id]?.length ? '🛒 เลือกตัวเลือก' : '🛒 เพิ่มใส่ตะกร้า'}</button>`;
+const addBtn = (p) => `<button data-act="add" data-id="${p.id}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'สินค้าหมด' : optGroups[p.id]?.length ? '🛒 เลือกตัวเลือก' : '🛒 เพิ่มใส่ตะกร้า'}</button>${p.stock < 1 ? '' : `<button class="buy" data-act="buy" data-id="${p.id}">⚡ ซื้อเลย</button>`}`;
 const pic = (p) => p.image_url && safeUrl(p.image_url)
   ? `<img class="pic" data-act="view" data-id="${p.id}" src="${esc(safeUrl(p.image_url))}" alt="${esc(p.name)}" loading="lazy">`
   : `<div class="pic" data-act="view" data-id="${p.id}">${p.kind === 'bundle' ? '🎁' : '🛍️'}</div>`;
@@ -172,7 +176,7 @@ async function loadShop() {
   [settings, products, categories, banners, welcomes] = r;
   tiers = {}; r[5].forEach((t) => (tiers[t.product_id] ||= []).push(t));
   parts = {}; r[6].forEach((b) => (parts[b.bundle_id] ||= []).push(b));
-  programs = r[7]; rules = r[8]; news = r[10]; pointRewards = r[11]; promos = r[12];
+  programs = r[7]; rules = r[8]; news = r[10]; pointRewards = r[11] || []; promos = r[12] || [];
   optGroups = {}; r[9].forEach((g) => (optGroups[g.product_id] ||= []).push({ ...g, options: (g.product_options || []).filter((o) => o.is_active).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id) }));
   if (sort === 'custom' || !SORTS[sort]) sort = SORTS[settings.default_sort] ? settings.default_sort : 'custom';
   applyTheme(settings.theme_color);
@@ -207,10 +211,27 @@ async function loadLoyalty() {
     db.from('profiles').select('points_balance,notify_line').eq('id', user.id).single(),
     db.from('reward_redemptions').select('*, orders(order_no,status)').eq('user_id', user.id).order('id', { ascending: false }).limit(60)].map(async (q) => check(await q)));
   redemptions = rd;
+  try { wheel = check(await db.rpc('wheel_info')); } catch { wheel = null; }
   stampBal = {}; s.forEach((x) => (stampBal[x.program_id] = (stampBal[x.program_id] || 0) + x.delta));
   pointsLog = p; profile = { ...profile, ...me };
 }
 
+// ---------- สถานะออเดอร์ที่ยังไม่จบ: ป้ายบนเมนู + แถบบนหน้าแรก ----------
+const LIVE = ['pending_payment', 'shipping', 'delivered'];
+const liveOrders = () => orders.filter((o) => LIVE.includes(o.status));
+function drawOrderBadge() {
+  const n = user ? liveOrders().length : 0, b = $('#ocount'); if (!b) return;
+  b.textContent = n; b.hidden = !n;
+}
+function orderStrip() {
+  if (!user) return '';
+  const lab = (o) => o.cancel_requested_at ? '⏳ ขอยกเลิกอยู่ รอร้านตรวจสอบ' : ({ pending_payment: o.payment_method === 'transfer' ? (o.slip_path ? '🔎 ร้านกำลังตรวจสอบการชำระเงิน' : '💳 รอชำระเงิน — แตะเพื่อแนบสลิป') : '🧾 ร้านกำลังเตรียมรับออเดอร์', shipping: '🛵 กำลังจัดส่งสินค้า', delivered: '✅ จัดส่งสำเร็จ — แตะเพื่อกดรับสินค้า' })[o.status];
+  return liveOrders().map((o) => `<div class="ostrip ${o.status}" data-act="ostrip" data-id="${o.id}" role="button" tabindex="0"><b>${lab(o)}</b><span class="muted">ออเดอร์ #${esc(o.order_no || o.id)} · ${baht(o.total)}</span></div>`).join('');
+}
+async function refreshOrders() {
+  if (!user) return;
+  try { await loadOrders(); drawOrderBadge(); if (page === 'home' && !$('#modal').open) { const el = $('#orderStrip'); if (el) el.innerHTML = orderStrip(); } } catch {}
+}
 // ---------- หน้าต่าง ๆ ----------
 function drawAuth() {
   $('#auth').innerHTML = user ? `<details class="dropdown"><summary>${avatar()}</summary><div>
@@ -224,7 +245,7 @@ function drawAuth() {
 function drawSide() {
   const menu = (id, icon, text) => `<button class="alt" data-act="go" data-id="${id}">${icon} ${text}</button>`;
   $('#side').innerHTML = `<h3>${esc(settings.shop_name)}</h3>
-    <p class="muted">เมนูของฉัน</p>${menu('news', '📢', 'ข่าวสาร')}${menu('coupons', '🎟️', 'คูปองและรางวัล')}${programs.length ? menu('stamps', '🎯', 'บัตรสะสม') : ''}${settings.points_enabled || pointRewards.length ? menu('points', '⭐', 'คะแนนสะสม') : ''}${menu('redemptions', '🎁', 'ประวัติการแลกรางวัล')}${menu('addresses', '📒', 'สมุดที่อยู่')}
+    <p class="muted">เมนูของฉัน</p>${menu('news', '📢', 'ข่าวสาร')}${menu('coupons', '🎟️', 'คูปอง')}${programs.length ? menu('stamps', '🎯', 'บัตรสะสม') : ''}${settings.points_enabled || pointRewards.length ? menu('points', '⭐', 'คะแนนสะสม') : ''}${wheel?.enabled ? menu('wheel', '🎡', esc(wheel.title)) : ''}${menu('redemptions', '🎁', 'ประวัติการแลกรางวัล')}${menu('addresses', '📒', 'สมุดที่อยู่')}
     <p class="muted">หมวดหมู่</p>` +
     [{ id: '', name: 'ทั้งหมด', icon: '👜' }, ...categories].map((c) => `<button class="alt" data-act="cat" data-id="${c.id}">${esc(c.icon || '🏷️')} ${esc(c.name)}</button>`).join('') +
     `<p class="muted">ช่วยเหลือ</p>${menu('about', 'ℹ️', 'เกี่ยวกับร้าน / ติดต่อ')}<button class="alt" data-act="acctab" data-id="help">❓ วิธีสั่งซื้อ</button>`;
@@ -270,6 +291,40 @@ function footerHtml() {
   if (s.free_shipping_min) rows.push(`<div>🚚 ซื้อครบ ${baht(s.free_shipping_min)} ส่งฟรี</div>`);
   return rows.length ? `<footer class="shopfoot"><b>${esc(s.shop_name)}</b>${rows.join('')}</footer>` : '';
 }
+// ข้อความอธิบายคูปองแต่ละประเภท
+const couponWhat = (c) => c.kind === 'percent' ? `ลด ${Number(c.value)}%` : c.kind === 'fixed' ? `ลด ${baht(c.value)}` : c.kind === 'free_ship' ? '🚚 ส่งฟรี' : '';
+function couponCard(c) {
+  const meta = [Number(c.min_total) ? `ขั้นต่ำ ${baht(c.min_total)}` : 'ไม่มีขั้นต่ำ', c.max_discount ? `ลดสูงสุด ${baht(c.max_discount)}` : '', c.ends_at ? `ถึง ${fmtDate(c.ends_at)}` : '',
+    c.claimable && c.claims_left != null ? `เหลือ ${c.claims_left} สิทธิ์` : '', c.claimed || !c.claimable ? `ใช้ได้อีก ${c.uses_left} ครั้ง` : ''].filter(Boolean).join(' · ');
+  const btn = c.claimable && !c.claimed ? (c.claims_left === 0 ? '<span class="pill">ครบแล้ว</span>' : `<button data-act="claim" data-id="${c.id}">รับคูปอง</button>`)
+    : c.code && c.uses_left > 0 ? `<button data-act="usecoupon" data-id="${esc(c.code)}">ใช้เลย</button>` : '';
+  return `<div class="card coupon"><div><b>${esc(c.title)}</b><br><span class="price">${couponWhat(c)}</span>${c.description ? `<div>${esc(c.description)}</div>` : ''}
+    <div class="muted">${meta}${c.code && (c.claimed || !c.claimable) ? ` · โค้ด ${esc(c.code)}` : ''}</div></div>${btn}</div>`;
+}
+// ---------- วงล้อลุ้นรางวัล ----------
+const WCOL = ['#f97316', '#facc15', '#22c55e', '#38bdf8', '#a78bfa', '#f472b6', '#fb7185', '#14b8a6'];
+function wheelSvg(prizes) {
+  const n = prizes.length, a = 360 / n, R = 148, rad = (d) => (d - 90) * Math.PI / 180, pt = (d, r) => [Math.cos(rad(d)) * r, Math.sin(rad(d)) * r];
+  const wedges = prizes.map((p, i) => {
+    const [x1, y1] = pt(i * a, R), [x2, y2] = pt((i + 1) * a, R), col = /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : WCOL[i % WCOL.length];
+    const d = n === 1 ? `M0 -${R} A${R} ${R} 0 1 1 -0.01 -${R} Z` : `M0 0 L${x1} ${y1} A${R} ${R} 0 ${a > 180 ? 1 : 0} 1 ${x2} ${y2} Z`;
+    const img = safeUrl(p.image_url), fs = n > 10 ? 9 : n > 7 ? 11 : 13, lab = [...p.title].length > 11 ? [...p.title].slice(0, 10).join('') + '…' : p.title;
+    return `<g><path d="${d}" fill="${col}" stroke="#fff" stroke-width="2"/><g transform="rotate(${(i + .5) * a})">${img ? `<image href="${esc(img)}" x="-17" y="-${R - 8}" width="34" height="34" preserveAspectRatio="xMidYMid slice"/>` : ''}<text x="0" y="-${R - (img ? 52 : 26)}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#1f2937">${esc(lab)}</text></g></g>`;
+  }).join('');
+  return `<svg viewBox="-150 -150 300 300" width="100%" role="img" aria-label="วงล้อลุ้นรางวัล"><circle r="149" fill="#fff"/>${wedges}<circle r="16" fill="#fff" stroke="#e5e7eb" stroke-width="3"/></svg>`;
+}
+function winsHtml() {
+  const wins = wheel?.wins || [], mine = wins.filter((x) => x.status === 'pending');
+  const lab = { done: 'ได้รับแล้ว', used: 'แลกแล้ว', delivered: 'ร้านส่งมอบแล้ว', pending: 'รอรับรางวัล' };
+  return (mine.length ? `<h3>🎁 รางวัลที่รอรับ</h3>${mine.map((x) => `<div class="card reward"><div><b>${esc(x.title)}</b><div class="muted">${x.kind === 'product' ? `${esc(x.product_name || '')} ฟรี × ${x.qty} — แลกใส่ตะกร้าได้เลย` : 'ร้านจะติดต่อ/ส่งมอบรางวัลให้'}</div></div>${x.kind === 'product' ? `<button data-act="addreward" data-id="wheel:${x.id}">แลกเลย</button>` : '<span class="pill">รอร้านส่งมอบ</span>'}</div>`).join('')}` : '')
+    + (wins.length ? `<h3>ประวัติการหมุน</h3><div class="table"><table><tbody>${wins.map((x) => `<tr><td>${fmtDate(x.created_at)}</td><td>${esc(x.title)}</td><td>${x.kind === 'none' ? '-' : lab[x.status] || ''}</td></tr>`).join('')}</tbody></table></div>` : '');
+}
+function spinResult(r) {
+  const img = safeUrl(r.image_url);
+  const msg = { none: '😢 เสียใจด้วย ครั้งนี้ไม่ได้รางวัล ลองหมุนใหม่นะ', points: `🎉 ได้รับ +${r.points} คะแนน เข้าบัญชีแล้ว`, coupon: `🎟️ ได้คูปอง ${esc(r.coupon || '')} เก็บเข้า "คูปองของฉัน" แล้ว`, product: `🎁 ได้ ${esc(r.product_name || '')} ฟรี! แลกใส่ตะกร้าได้เลย`, other: `🎁 ${esc(r.note || 'ร้านจะติดต่อ/ส่งมอบรางวัลให้คุณ')}` }[r.kind];
+  const btn = r.kind === 'product' ? `<button data-act="wheelclaim" data-id="${r.win_id}">แลกใส่ตะกร้า</button>` : r.kind === 'coupon' ? '<button data-act="go" data-id="coupons">ดูคูปองของฉัน</button>' : '';
+  modal(`<div class="center">${img ? `<img class="hero" src="${esc(img)}" alt="">` : ''}<h3>${r.kind === 'none' ? '' : '🎉 '}${esc(r.title)}</h3><p>${msg}</p><p class="muted">เหลือสิทธิ์หมุน ${r.spins_left} ครั้ง</p>${btn} <button class="alt" data-act="closemodal">ปิด</button></div>`);
+}
 const pages = {
   async news() {
     $('#view').innerHTML = `<h2>📢 ข่าวสาร</h2>` + (news.length ? `<div class="newsgrid">${news.map(newsCard).join('')}</div>` : '<p class="center muted">ยังไม่มีข่าวสาร</p>');
@@ -280,6 +335,8 @@ const pages = {
     const feat = products.filter((p) => p.is_featured && !p.redeem_only);
     $('#view').innerHTML = `${welcomeSlides()}<div class="carousel" id="carousel">${slides()}</div><div class="dots" id="dots"></div>
       ${settings.show_categories && categories.length ? `<div class="cats">${cats.map((c) => `<button class="cat" data-act="cat" data-id="${c.id}">${catIcon(c)}${esc(c.name)}</button>`).join('')}</div>` : ''}
+      <div id="orderStrip">${orderStrip()}</div>
+      ${user && wheel?.enabled && wheel.spins > 0 ? `<div class="reward" data-act="go" data-id="wheel" style="cursor:pointer"><b>🎡 คุณมีสิทธิ์หมุนวงล้อ ${wheel.spins} ครั้ง</b><div class="muted">แตะเพื่อหมุนลุ้นรางวัล</div></div>` : ''}
       ${rewardBanner()}
       ${news.length ? `<div class="row"><h2>📢 ข่าวสาร</h2><button class="link" data-act="go" data-id="news">ทั้งหมด ›</button></div><div class="newsrow">${news.slice(0, 5).map(newsCard).join('')}</div>` : ''}
       <div class="row"><h2>🔥 สินค้าแนะนำ</h2><button class="link" data-act="go" data-id="products">ดูทั้งหมด ›</button></div>
@@ -302,6 +359,8 @@ const pages = {
     if (!lines.length && !rewards.length) { $('#view').innerHTML = '<p class="center">🛒 ตะกร้าว่าง</p><p class="center"><button data-act="go" data-id="products">เลือกสินค้า</button></p>'; return; }
     const sub = lines.reduce((a, x) => a + x.line, 0);
     let q = null;
+    if (user && lines.length) { try { couponList = check(await db.rpc('coupon_center')) || []; } catch { couponList = []; } }
+    const usable = couponList.filter((c) => c.uses_left > 0 && c.code && (c.claimed || !c.claimable));
     if (user && lines.length) {
       const items = cartItems().filter((x) => products.some((p) => p.id === x.product_id));
       const ask = (code) => db.rpc('quote_order', { p_items: items, p_code: code || null, p_points: Number(usePoints) || 0, p_address: addrId });
@@ -315,21 +374,26 @@ const pages = {
     const total = Math.max(subtotal - disc - pd, 0) + fee;
     const more = user ? rwDefs().filter((d) => rwCanAdd(d) > 0) : [];
     const need = settings.free_shipping_min && !(addr && addr.shipping_fee != null) ? Number(settings.free_shipping_min) - (subtotal - disc) : 0;
-    const rwHtml = rewards.map((r) => { const d = rwDef(r.type, r.id); return `<div class="row rwline"><span><span class="tag">🎁 รางวัล</span> ${esc(pname(d.pid))} × ${r.qty}<br><span class="muted">${r.type === 'stamp' ? 'แลกด้วยบัตรสะสม' : 'แลกด้วยคะแนน'} "${esc(d.title)}" · ใช้ ${d.cost * r.qty} ${r.type === 'stamp' ? 'ดวง' : 'คะแนน'}</span></span>
+    const rwHtml = rewards.map((r) => { const d = rwDef(r.type, r.id); return `<div class="row rwline"><span><span class="tag">🎁 รางวัล</span> ${esc(pname(d.pid))} × ${rwUnits(r)}<br><span class="muted">${r.type === 'wheel' ? `ของรางวัลจากวงล้อ "${esc(d.title)}"` : `${r.type === 'stamp' ? 'แลกด้วยบัตรสะสม' : 'แลกด้วยคะแนน'} "${esc(d.title)}" · ใช้ ${d.cost * r.qty} ${r.type === 'stamp' ? 'ดวง' : 'คะแนน'}`}</span></span>
         <span><b>ฟรี</b> <button class="alt" data-act="rwdec" data-id="${r.type}:${r.id}" aria-label="ลดรางวัล">−</button></span></div>`; }).join('');
     $('#view').innerHTML = `<div class="card">${lines.map(({ key, l, p, line }) => `
       <div class="row"><span>${esc(p.name)} × ${l.qty}${optText(l) ? `<br><span class="muted">${esc(optText(l))}</span>` : ''}${tiers[p.id]?.length && lineTotal(p, l.qty) < p.price * l.qty ? ' <span class="pill">ราคาพิเศษ</span>' : ''}</span>
         <span>${baht(line)} <button class="alt" data-act="dec" data-id="${esc(key)}" aria-label="ลด">−</button> <button class="alt" data-act="inc" data-id="${esc(key)}" aria-label="เพิ่ม">+</button></span></div>`).join('')}
       ${rwHtml}
+      ${user && lines.length && usable.length ? `<div><b>🎟️ คูปองของฉัน</b>${usable.map((c) => { const ok = sub >= Number(c.min_total), on = coupon.code === c.code;
+        return `<button type="button" class="couponpick ${on ? 'on' : ''}" data-act="pickcoupon" data-id="${esc(c.code)}" ${ok || on ? '' : 'disabled'}><b>${esc(c.title)}</b> · ${couponWhat(c)}<span class="muted">${ok ? (on ? ' ✓ ใช้อยู่ (กดอีกครั้งเพื่อยกเลิก)' : ' แตะเพื่อใช้') : ` ซื้อเพิ่มอีก ${baht(Number(c.min_total) - sub)}`}</span></button>`; }).join('')}</div>` : ''}
       ${user && lines.length ? `<div class="row"><input id="couponIn" placeholder="โค้ดส่วนลด" value="${esc(coupon.code)}" maxlength="30" style="flex:1;margin:0"><button class="alt" data-act="coupon">ใช้โค้ด</button></div>` : ''}
       ${user && settings.points_enabled && lines.length ? `<div class="row"><span>⭐ ใช้คะแนน (มี ${profile?.points_balance || 0})</span>
         <span><input id="ptsIn" type="number" min="0" step="1" value="${Number(usePoints) || 0}" style="width:90px;margin:0"> <button class="alt" data-act="pts">ใช้</button></span></div>` : ''}
-      ${more.length ? `<div class="muted">🎁 แลกเพิ่มได้:</div>${more.map((d) => `<button class="alt mini" data-act="addreward" data-id="${d.type}:${d.id}">แลก ${esc(pname(d.pid))} (${d.cost} ${d.type === 'stamp' ? 'ดวง' : 'คะแนน'})</button>`).join(' ')}` : ''}
+      ${more.length ? `<div class="muted">🎁 แลกเพิ่มได้:</div>${more.map((d) => `<button class="alt mini" data-act="addreward" data-id="${d.type}:${d.id}">แลก ${esc(pname(d.pid))} (${d.type === 'wheel' ? 'จากวงล้อ' : `${d.cost} ${d.type === 'stamp' ? 'ดวง' : 'คะแนน'}`})</button>`).join(' ')}` : ''}
       <div class="row"><span>ราคาสินค้า</span><span>${baht(subtotal)}</span></div>
       ${disc ? `<div class="row"><span>ส่วนลด (${esc(q.label)})</span><span>−${baht(disc)}</span></div>` : ''}
+      ${q?.free_ship ? `<div class="row"><span>🚚 คูปองส่งฟรี (${esc(q.label)})</span><span>ส่งฟรี</span></div>` : ''}
       ${pd ? `<div class="row"><span>ส่วนลดจากคะแนน (${q.points_used} คะแนน)</span><span>−${baht(pd)}</span></div>` : ''}
       <div class="row"><span>ค่าส่ง${addr ? ` (${esc(addr.label || 'ที่อยู่')})` : ''}</span><span>${fee ? baht(fee) : 'ส่งฟรี'}</span></div>
       <div class="row"><b>รวม</b><b class="price">${baht(total)}</b></div>
+      ${(() => { if (!user || !wheel?.enabled) return ''; const base = Math.max(subtotal - disc - pd, 0), sp = Number(wheel.spend_baht) || 1; const n = Math.min(wheel.stackable ? Math.floor(base / sp) : base >= sp ? 1 : 0, wheel.max_per_order || 1);
+        return n ? `<p class="pill">🎡 ออเดอร์นี้ได้สิทธิ์หมุนวงล้อ ${n} ครั้ง (เมื่อออเดอร์สำเร็จ)</p>` : `<p class="muted">🎡 ซื้อสินค้าครบ ${baht(sp)} (ไม่รวมค่าส่ง) ได้สิทธิ์หมุนวงล้อ</p>`; })()}
       ${need > 0 ? `<p class="pill">🚚 ซื้อเพิ่มอีก ${baht(need)} ส่งฟรี!</p>` : ''}
       <p class="muted">ร้านอาจปรับค่าส่งตามพื้นที่ และจะแจ้งยอดใหม่ทาง LINE</p></div>
       ${user ? `<form class="card" id="checkout"><div class="row"><h3>ที่อยู่จัดส่ง</h3><button type="button" class="alt" data-act="addr" data-id="new">＋ เพิ่มที่อยู่</button></div>
@@ -344,7 +408,7 @@ const pages = {
   },
   async orders() {
     if (!user) { $('#view').innerHTML = needLogin(); return; }
-    await loadOrders();
+    await loadOrders(); drawOrderBadge();
     const val = { id: (o) => o.id, created_at: (o) => o.created_at, total: (o) => Number(o.total), status: (o) => STATUS[o.status] };
     const inTab = (k) => orders.filter((o) => ORD_TABS[k][1].includes(o.status));
     const list = inTab(ordTab).sort((a, b) => ordSort.dir * (val[ordSort.k](a) > val[ordSort.k](b) ? 1 : -1));
@@ -359,13 +423,19 @@ const pages = {
       : '<p class="center muted">ไม่มีรายการในหมวดนี้</p>'}`;
   },
   async coupons() {
-    const list = check(await db.rpc('public_coupons'));
-    if (user) await loadLoyalty();
-    const mine = user ? programs.filter((p) => Math.floor((stampBal[p.id] || 0) / p.stamps_needed) >= 1) : [];
-    $('#view').innerHTML = (mine.length ? `<h2>🎁 รางวัลของฉัน</h2>${mine.map((p) => `<div class="card reward"><div><b>${esc(p.title)} × ${Math.floor(stampBal[p.id] / p.stamps_needed)} ใบ</b><div class="muted">แลก ${esc(p.reward_text || pname(p.reward_product_id) + ' ฟรี 1 ชิ้น')}</div></div><button data-act="useReward" data-id="${p.id}">แลกเลย</button></div>`).join('')}` : '') + `<h2>🎟️ คูปองส่วนลด</h2>` + (list.length ? list.map((c) => `<div class="card coupon"><div><b>${esc(c.title)}</b><br>
-      <span class="price">${c.kind === 'percent' ? `ลด ${Number(c.value)}%` : `ลด ${baht(c.value)}`}</span>
-      <div class="muted">${Number(c.min_total) ? `ขั้นต่ำ ${baht(c.min_total)}` : 'ไม่มีขั้นต่ำ'}${c.max_discount ? ` · ลดสูงสุด ${baht(c.max_discount)}` : ''}${c.ends_at ? ` · ถึง ${fmtDate(c.ends_at)}` : ''}</div></div>
-      ${c.code ? `<button data-act="usecode" data-id="${esc(c.code)}">ใช้โค้ด ${esc(c.code)}</button>` : '<span class="pill">ลดอัตโนมัติ</span>'}</div>`).join('') : '<p class="center muted">ตอนนี้ยังไม่มีคูปอง</p>');
+    if (!user) {
+      const list = check(await db.rpc('public_coupons'));
+      $('#view').innerHTML = `<h2>🎟️ คูปอง</h2><p class="muted">เข้าสู่ระบบเพื่อกดรับและเก็บคูปอง</p>` + (list.length ? list.filter((c) => c.kind === 'percent' || c.kind === 'fixed').map((c) => couponCard({ ...c, claimable: false, uses_left: 1 })).join('') : '<p class="center muted">ตอนนี้ยังไม่มีคูปอง</p>') + needLogin();
+      return;
+    }
+    couponList = check(await db.rpc('coupon_center')) || [];
+    const mine = couponList.filter((c) => c.uses_left > 0 && (c.claimed || !c.claimable));
+    const getable = couponList.filter((c) => c.claimable && !c.claimed && c.claims_left !== 0);
+    const gone = couponList.filter((c) => c.claimable && !c.claimed && c.claims_left === 0);
+    $('#view').innerHTML = `<h2>🎟️ คูปองของฉัน</h2>` + (mine.length ? mine.map(couponCard).join('') : '<p class="center muted">ยังไม่มีคูปองที่ใช้ได้ — กดรับคูปองด้านล่างได้เลย</p>')
+      + (getable.length ? `<h2>🎁 คูปองที่รับได้</h2>${getable.map(couponCard).join('')}` : '')
+      + (gone.length ? `<h3 class="muted">คูปองที่ถูกรับครบแล้ว</h3>${gone.map(couponCard).join('')}` : '')
+      + '<p class="muted">คูปองแยกจากบัตรสะสมและคะแนน · เลือกใช้คูปองได้ที่หน้าตะกร้า</p>';
   },
   async stamps() {
     if (!user) { $('#view').innerHTML = needLogin(); return; }
@@ -396,12 +466,24 @@ const pages = {
       ${pointsLog.length ? `<div class="table"><table><thead><tr><th>วันที่</th><th>รายการ</th><th>คะแนน</th></tr></thead><tbody>${pointsLog.map((l) =>
         `<tr><td>${fmtDate(l.created_at)}</td><td>${REASON[l.reason] || esc(l.reason)}${l.order_id ? ` #${l.order_id}` : ''}</td><td>${l.delta > 0 ? '+' : ''}${l.delta}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
   },
+  async wheel() {
+    if (!user) { $('#view').innerHTML = needLogin(); return; }
+    await loadLoyalty();
+    if (!wheel?.enabled) { $('#view').innerHTML = '<p class="center muted">วงล้อลุ้นรางวัลยังไม่เปิดให้ใช้งาน</p>'; return; }
+    const w = wheel, sp = Number(w.spend_baht);
+    $('#view').innerHTML = `<h2>🎡 ${esc(w.title)}</h2>${w.description ? `<p>${esc(w.description)}</p>` : ''}
+      <p class="muted">ซื้อสินค้าครบ ${baht(sp)} (ไม่รวมค่าส่ง) ได้สิทธิ์หมุน 1 ครั้ง${w.stackable ? ` · ทุก ${baht(sp)} ได้เพิ่ม 1 ครั้ง (สูงสุด ${w.max_per_order} ครั้ง/ออเดอร์)` : ''} · สิทธิ์เข้าเมื่อออเดอร์สำเร็จ</p>
+      ${w.prizes.length ? `<div class="wheelwrap"><div class="wpointer">▼</div><div id="wheelBox" style="transform:rotate(${wheelRot}deg)">${wheelSvg(w.prizes)}</div></div>
+      <p class="center"><button id="spinBtn" data-act="spin" ${w.spins > 0 ? '' : 'disabled'}>🎯 หมุนเลย</button></p>
+      <p class="center" id="spinLeft"><b>คุณมีสิทธิ์หมุนรางวัล ${w.spins} ครั้ง</b><br><span class="muted">สิทธิ์ที่ยังไม่หมุนเก็บไว้หมุนทีเดียวได้</span></p>` : '<p class="center muted">ร้านยังไม่ได้ตั้งรางวัลในวงล้อ</p>'}
+      <div id="wheelWins">${winsHtml()}</div>`;
+  },
   async redemptions() {
     if (!user) { $('#view').innerHTML = needLogin(); return; }
     await loadLoyalty();
     $('#view').innerHTML = `<h2>🎁 ประวัติการแลกรางวัล</h2>` + (redemptions.length ? `<div class="table"><table><thead><tr><th>วันที่</th><th>รางวัล</th><th>แลกด้วย</th><th>ออเดอร์</th><th>สถานะ</th></tr></thead><tbody>${redemptions.map((x) => `<tr>
       <td>${fmtDate(x.created_at)}</td><td>${esc(x.product_name)} × ${x.qty}<br><span class="muted">${esc(x.source_title || '')}</span></td>
-      <td>${x.cost} ${x.kind === 'stamp' ? 'ดวง' : 'คะแนน'}</td><td>${x.orders ? '#' + esc(x.orders.order_no || x.order_id) : '-'}</td>
+      <td>${x.kind === 'wheel' ? '🎡 วงล้อ' : `${x.cost} ${x.kind === 'stamp' ? 'ดวง' : 'คะแนน'}`}</td><td>${x.orders ? '#' + esc(x.orders.order_no || x.order_id) : '-'}</td>
       <td>${x.cancelled_at ? '<span class="pill">ยกเลิก · คืนสิทธิ์แล้ว</span>' : `<span class="pill">${x.orders ? STATUS[x.orders.status] || '' : 'แลกแล้ว'}</span>`}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="center muted">ยังไม่เคยแลกรางวัล</p>');
   },
@@ -470,7 +552,7 @@ function pickOptions(pid) {
       ${g.options.map((o, i) => `<label class="addr"><input type="${g.is_multi ? 'checkbox' : 'radio'}" name="g${g.id}" data-g="${g.id}" data-d="${Number(o.price_delta)}" value="${o.id}" ${!g.is_multi && g.is_required && i === 0 ? 'checked' : ''}>
         <span>${esc(o.name)}${Number(o.price_delta) ? ` <span class="muted">${o.price_delta > 0 ? '+' : '−'}${baht(Math.abs(o.price_delta))}</span>` : ''}</span></label>`).join('')}</fieldset>`).join('')}</div>
     <div class="row"><span>จำนวน</span><span><button type="button" class="alt" data-act="optqty" data-d="-1">−</button> <input id="optQty" type="number" min="1" value="1" style="width:64px;margin:0;text-align:center"> <button type="button" class="alt" data-act="optqty" data-d="1">+</button></span></div>
-    <p><button data-act="optadd" data-id="${p.id}" id="optBtn">ใส่ตะกร้า</button></p>`);
+    <p><button data-act="optadd" data-id="${p.id}" id="optBtn">ใส่ตะกร้า</button> <button class="buy" data-act="optbuy" data-id="${p.id}">⚡ ซื้อเลย</button></p>`);
   $('#optForm').addEventListener('change', (e) => {
     updOptTotal();
   });
@@ -529,6 +611,7 @@ function showOrder(id) {
     ${timeline(o)}
     <details class="acc" open><summary>รายการสินค้า</summary>${o.order_items.map((i) => `<div class="row"><span>${esc(i.product_name)} × ${i.quantity}${i.options_text ? `<br><span class="muted">${esc(i.options_text)}</span>` : ''}</span><span>${i.is_reward ? 'ฟรี' : baht(i.line_total)}</span></div>`).join('')}
       ${Number(o.discount) ? `<div class="row"><span>ส่วนลด (${esc(o.coupon_label)})</span><span>−${baht(o.discount)}</span></div>` : ''}
+      ${!Number(o.discount) && o.coupon_label ? `<div class="row"><span>🎟️ คูปอง (${esc(o.coupon_label)})</span><span>ส่งฟรี</span></div>` : ''}
       ${Number(o.points_discount) ? `<div class="row"><span>ส่วนลดจากคะแนน (${o.points_used})</span><span>−${baht(o.points_discount)}</span></div>` : ''}
       <div class="row"><span>ค่าส่ง</span><span>${Number(o.shipping_fee) ? baht(o.shipping_fee) : 'ส่งฟรี'}</span></div><div class="row"><b>รวม</b><b class="price">${baht(o.total)}</b></div>
       ${o.payment_method === 'cod' && o.status !== 'cancelled' ? `<p class="muted">ชำระ ${baht(o.total)} กับพนักงานส่งของเมื่อรับสินค้า</p>` : ''}</details>
@@ -611,6 +694,13 @@ document.addEventListener('click', async (e) => {
   else if (act === 'coupon') { coupon.code = $('#couponIn').value.trim().toUpperCase(); render(); }
   else if (act === 'usecode') { coupon.code = id; toast(`ใส่โค้ด ${id} ให้แล้ว`); go('cart'); }
   else if (act === 'pts') { usePoints = Math.max(0, Math.floor(Number($('#ptsIn').value) || 0)); render(); }
+  else if (act === 'buy') {
+    const p = products.find((x) => x.id == id); if (!p) return;
+    if (optGroups[p.id]?.length) return pickOptions(p.id);
+    if (qtyOf(p.id) >= p.stock) return toast('สินค้ามีไม่พอ', true);
+    if ($('#modal').open) $('#modal').close();
+    addToCart(p.id, [], 1); go('cart');
+  }
   else if (act === 'add') {
     const p = products.find((x) => x.id == id);
     if (optGroups[p.id]?.length) return pickOptions(p.id);
@@ -624,7 +714,7 @@ document.addEventListener('click', async (e) => {
   }
   else if (act === 'dec') { if (cart[id] && --cart[id].qty < 1) delete cart[id]; saveCart(); render(); }
   else if (act === 'optqty') { const i = $('#optQty'); i.value = Math.max(1, Number(i.value) + Number(t.dataset.d)); updOptTotal(); }
-  else if (act === 'optadd') {
+  else if (act === 'optadd' || act === 'optbuy') {
     const pid = Number(id), gs = optGroups[pid] || [], opts = [];
     for (const g of gs) {
       const picked = [...document.querySelectorAll(`#optForm [data-g="${g.id}"]:checked`)].map((x) => Number(x.value));
@@ -633,7 +723,7 @@ document.addEventListener('click', async (e) => {
     }
     const qty = Math.max(1, Number($('#optQty').value) || 1), p = products.find((x) => x.id === pid);
     if (qtyOf(pid) + qty > p.stock) return toast('สินค้ามีไม่พอ', true);
-    addToCart(pid, opts, qty); $('#modal').close(); toast('เพิ่มใส่ตะกร้าแล้ว');
+    addToCart(pid, opts, qty); $('#modal').close(); if (act === 'optbuy') go('cart'); else toast('เพิ่มใส่ตะกร้าแล้ว');
   }
   else if (act === 'reorder') {
     const o = orders.find((x) => x.id == id); let n = 0;
@@ -652,6 +742,26 @@ document.addEventListener('click', async (e) => {
   else if (act === 'rwgo') { const [ty, rid] = id.split(':'); const n = Number($('#rwQty').value) || 1; $('#modal').close(); await addReward(ty, Number(rid), n); }
   else if (act === 'rwdec') { const [ty, rid] = id.split(':'); const r = rewards.find((x) => x.type === ty && x.id === Number(rid)); if (r && --r.qty < 1) rewards = rewards.filter((x) => x !== r); saveCart(); render(); }
   else if (act === 'news') showNews(id);
+  else if (act === 'closemodal') $('#modal').close();
+  else if (act === 'wheelclaim') { $('#modal').close(); await addReward('wheel', Number(id), 1); }
+  else if (act === 'spin') {
+    if (spinning || !wheel || wheel.spins < 1) return;
+    spinning = true; t.disabled = true;
+    const { data: r, error } = await db.rpc('spin_wheel');
+    if (error) { spinning = false; t.disabled = false; return toast(friendly(error.message), true); }
+    const n = wheel.prizes.length, i = Math.max(0, wheel.prizes.findIndex((p) => p.id === r.prize_id)), a = 360 / n;
+    const off = (Math.random() - .5) * a * .7, want = (((360 - ((i + .5) * a + off)) % 360) + 360) % 360, cur = ((wheelRot % 360) + 360) % 360;
+    wheelRot += 360 * 6 + ((want - cur + 360) % 360);
+    const box = $('#wheelBox'); box.style.transition = 'transform 5s cubic-bezier(.12,.6,.1,1)'; box.style.transform = `rotate(${wheelRot}deg)`;
+    await new Promise((ok) => setTimeout(ok, 5200));
+    spinning = false;
+    if (page === 'wheel') { await loadLoyalty(); const sl = $('#spinLeft'); if (sl) sl.innerHTML = `<b>คุณมีสิทธิ์หมุนรางวัล ${wheel.spins} ครั้ง</b><br><span class="muted">สิทธิ์ที่ยังไม่หมุนเก็บไว้หมุนทีเดียวได้</span>`; const sb = $('#spinBtn'); if (sb) sb.disabled = wheel.spins < 1; const ww = $('#wheelWins'); if (ww) ww.innerHTML = winsHtml(); }
+    spinResult(r);
+  }
+  else if (act === 'ostrip') { const o = orders.find((x) => x.id == id); ordTab = o?.status === 'shipping' ? 'ship' : o?.status === 'delivered' ? 'done' : 'pay'; await go('orders'); if (o) showOrder(o.id); }
+  else if (act === 'claim') { const { error } = await db.rpc('claim_coupon', { p_id: Number(id) }); if (error) return toast(friendly(error.message), true); toast('รับคูปองแล้ว 🎟️ ไปเลือกใช้ได้ที่ตะกร้า'); render(); }
+  else if (act === 'pickcoupon') { coupon.code = coupon.code === id ? '' : id; render(); }
+  else if (act === 'usecoupon') { coupon.code = id; toast('เลือกคูปองให้แล้ว'); go(cartLines().length || rewards.length ? 'cart' : 'products'); }
   else if (act === 'trackcopy') { try { await navigator.clipboard.writeText(id); toast('คัดลอกแล้ว'); } catch {} }
   else if (act === 'addr') {
     if (!user) return login();
@@ -706,14 +816,15 @@ document.addEventListener('submit', async (e) => {
   if (error) { button.disabled = false; toast(friendly(error.message), true); return; }
   cart = {}; coupon = { code: '' }; usePoints = 0; rewards = []; orderNote = ''; saveCart(); toast('สั่งซื้อสำเร็จ');
   ordTab = pay === 'cod' && settings.cod_enabled ? 'ship' : 'pay';
-  await loadShop(); go('orders');
+  await loadShop(); await loadOrders(); drawOrderBadge(); go('orders');
 });
 
 (async () => {
   user = (await db.auth.getSession()).data.session?.user ?? null;
   await loadShop();
-  if (user) { await loadMe(); try { await loadLoyalty(); } catch {} }
-  drawAuth(); drawSide();
+  if (user) { await loadMe(); try { await loadLoyalty(); await loadOrders(); } catch {} }
+  drawAuth(); drawSide(); drawOrderBadge();
+  setInterval(refreshOrders, 45000);
   const hash = decodeURIComponent(location.hash.slice(1));
   await go(pages[hash] && hash !== 'cart' ? hash : 'home');
   startPromo(promos);
