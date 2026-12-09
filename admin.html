@@ -892,4 +892,39 @@ document.addEventListener('submit', async (e) => {
       if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'news-'); else if (f.noimg?.checked) row.image_url = null;
       check(await (id ? db.from('news').update(row).eq('id', id) : db.from('news').insert(row)));
       $('#modal').close(); toast('บันทึกข่าวแล้ว'); views.news();
-    } else
+    } else if (kind === 'shopinfo') {
+      check(await db.from('shop_settings').update({ announce_text: f.ann.value.trim() || null, announce_color: f.ac.value, announce_text_color: f.at.value, announce_size: Number(f.asz.value), announce_speed: Number(f.asp.value), announce_marquee: f.amq.checked, announce_bold: f.abd.checked,
+        shop_about: f.about.value.trim() || null, contact_phone: f.phone.value.trim() || null, line_id: f.lineid.value.trim() || null, shop_hours: f.hours.value.trim() || null,
+        free_shipping_min: num(f.freemin.value), order_note_enabled: f.note.checked }).eq('id', true));
+      toast('บันทึกแล้ว'); views.store();
+    } else if (kind === 'payment') {
+      const row = { bank_name: f.bank.value.trim() || null, bank_account: f.acc.value.trim() || null, bank_account_name: f.accname.value.trim() || null, promptpay_id: f.pp.value.trim() || null, order_prefix: f.prefix.value.trim().toUpperCase() };
+      if (f.qr.files[0]) row.payment_qr_url = await upload('product-images', f.qr.files[0], 'qr-'); else if (f.noqr?.checked) row.payment_qr_url = null;
+      check(await db.from('shop_settings').update(row).eq('id', true)); toast('บันทึกช่องทางชำระเงินแล้ว'); views.store();
+    } else if (kind === 'banner') {
+      const file = f.image.files[0];
+      if (!file && !f.title.value.trim()) return toast('ใส่รูปหรือหัวข้ออย่างน้อยหนึ่งอย่าง', true);
+      const image_url = file ? await upload('product-images', file, 'banners-') : null;
+      check(await db.from('banners').insert({ image_url, title: f.title.value || null, subtitle: f.sub.value || null })); toast('เพิ่มแบนเนอร์แล้ว'); views.store();
+    }
+  } finally { button.disabled = false; }
+});
+
+(async () => {
+  const session = (await db.auth.getSession()).data.session;
+  if (!session) { $('#view').innerHTML = '<p class="center"><button class="line" onclick="login()">เข้าสู่ระบบด้วย LINE</button></p>'; return; }
+  role = (await db.rpc('my_role')).data;
+  if (!role) { $('#view').textContent = 'บัญชีนี้ไม่มีสิทธิ์เข้าหลังร้าน'; return; }
+  applyTheme((await db.from('shop_settings').select('theme_color').single()).data?.theme_color);
+  $('#roleTag').textContent = role === 'owner' ? 'เจ้าของ' : 'พนักงาน';
+  const allowed = Object.keys(TABS).filter((k) => role === 'owner' || !OWNER_ONLY.includes(k));
+  $('#tabs').innerHTML = allowed.map((k) => `<button role="tab" data-act="tab" data-id="${k}">${TABS[k]}</button>`).join('');
+  ready = true;
+  D.settings = (await db.from('shop_settings').select('*').single()).data || {};
+  listenOrders();
+  refreshBadge();
+  setView(allowed[0]);
+})();
+</script>
+</body>
+</html>
