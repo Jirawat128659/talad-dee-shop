@@ -17,8 +17,8 @@
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="common.js"></script>
 <script>
-const TABS = { report: '📊 รายงาน', orders: 'ออเดอร์', products: 'สินค้า', categories: 'หมวดหมู่', customers: 'ลูกค้า', promos: 'โปรโมชั่น', loyalty: 'คะแนน/บัตรสะสม', news: '📢 ข่าว', popup: '🖼️ Popup โปรโมชั่น', store: 'ตั้งค่าหน้าร้าน', alerts: '🔔 แจ้งเตือน', line: 'LINE', system: 'ระบบ' };
-const OWNER_ONLY = ['report', 'promos', 'loyalty', 'news', 'popup', 'store', 'line', 'system'];
+const TABS = { report: '📊 รายงาน', orders: 'ออเดอร์', products: 'สินค้า', categories: 'หมวดหมู่', customers: 'ลูกค้า', promos: 'โปรโมชั่น', loyalty: 'คะแนน/บัตรสะสม', news: '📢 ข่าว', popup: '🖼️ Popup โปรโมชั่น', wheel: '🎡 วงล้อ', store: 'ตั้งค่าหน้าร้าน', alerts: '🔔 แจ้งเตือน', line: 'LINE', system: 'ระบบ' };
+const OWNER_ONLY = ['report', 'promos', 'loyalty', 'news', 'popup', 'wheel', 'store', 'line', 'system'];
 let role = null, view = 'orders', ready = false;
 let D = { orders: [], products: [], categories: [], customers: [], coupons: [], banners: [], welcomes: [], news: [], optGroups: [], settings: {}, tiers: [], bundleItems: [], programs: [], rules: [], pointRewards: [], redemptions: [], popups: [] };
 let ui = { q: '', key: 'id', dir: -1, status: '' };
@@ -154,13 +154,15 @@ const views = {
   },
   // ---------- 8. โปรโมชั่น ----------
   async promos() {
-    D.coupons = await q(db.from('coupons').select('*').order('id', { ascending: false }));
+    D.coupons = await q(db.from('coupons').select('*, coupon_claims(count)').order('id', { ascending: false }));
+    if (!D.products.length) D.products = await q(db.from('products').select('*').order('sort_order'));
     T = { rows: D.coupons, match: (c, s) => `${c.title} ${c.code}`.toLowerCase().includes(s), cols: [
       { k: 'title', h: 'ชื่อโปรโมชั่น', v: (c) => c.title, f: (c) => esc(c.title) },
       { k: 'code', h: 'โค้ด', v: (c) => c.code || '', f: (c) => (c.code ? `<b>${esc(c.code)}</b>` : '<span class="pill">อัตโนมัติ</span>') },
-      { h: 'ส่วนลด', f: (c) => (c.kind === 'percent' ? `${Number(c.value)}%` : baht(c.value)) + (c.min_total > 0 ? ` เมื่อซื้อ ≥ ${baht(c.min_total)}` : '') },
+      { h: 'ประเภท/ส่วนลด', f: (c) => ({ percent: `ลด ${Number(c.value)}%`, fixed: `ลด ${baht(c.value)}`, free_ship: '🚚 ส่งฟรี'})[c.kind] + (c.min_total > 0 ? ` เมื่อซื้อ ≥ ${baht(c.min_total)}` : '') + (c.claimable ? ' <span class="pill">แจกให้กดรับ</span>' : '') },
+      { h: 'รับแล้ว', f: (c) => c.claimable ? `${c.coupon_claims?.[0]?.count ?? 0}${c.claim_limit ? '/' + c.claim_limit : ''} คน` : '-' },
       { h: 'ช่วงเวลา', f: (c) => (c.starts_at ? fmtDate(c.starts_at) : 'ทันที') + ' – ' + (c.ends_at ? fmtDate(c.ends_at) : 'ไม่หมดอายุ') },
-      { k: 'used', h: 'ใช้แล้ว', v: (c) => c.used_count, f: (c) => `${c.used_count}${c.usage_limit ? '/' + c.usage_limit : ''}` },
+      { k: 'used', h: 'ใช้แล้ว (ครั้ง)', v: (c) => c.used_count, f: (c) => `${c.used_count}${c.usage_limit ? '/' + c.usage_limit : ''} · คนละ ${c.code ? c.per_user_uses : 1} ครั้ง` },
       { h: 'เปิด', f: (c) => sw('data-cactive', c.id, c.is_active) },
       { h: '', f: (c) => `<button class="alt" data-act="coupon" data-id="${c.id}">แก้ไข</button>` }] };
     ui.key = 'title'; ui.dir = 1;
@@ -244,6 +246,35 @@ const views = {
       ${D.redemptions.map((x) => `<tr><td>${fmtDate(x.created_at)}</td><td>${esc(x.profiles?.display_name || '-')}</td><td>${esc(x.product_name)} × ${x.qty}<br><span class="muted">${esc(x.source_title || '')}</span></td>
         <td>${x.cost} ${x.kind === 'stamp' ? 'ดวง' : 'คะแนน'}</td><td>${x.orders ? '#' + esc(x.orders.order_no || x.order_id) : '-'}</td>
         <td>${x.cancelled_at ? '<span class="pill">ยกเลิก · คืนแล้ว</span>' : `<span class="pill">${x.orders ? STATUS[x.orders.status] : 'แลกแล้ว'}</span>`}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ยังไม่มีการแลก</td></tr>'}</tbody></table></div>`;
+  },
+  // ---------- วงล้อลุ้นรางวัล ----------
+  async wheel() {
+    const [ws, prizes, wins, coupons, products, custs] = await Promise.all([q(db.from('wheel_settings').select('*').single()), q(db.from('wheel_prizes').select('*').order('sort_order').order('id')),
+      q(db.from('wheel_wins').select('*, profiles(display_name)').order('id', { ascending: false }).limit(200)), q(db.from('coupons').select('id,title,code,claimable').order('id', { ascending: false })),
+      q(db.from('products').select('*').order('sort_order')), q(db.rpc('customer_summary'))]);
+    D.wheelS = ws; D.wprizes = prizes; D.coupons = coupons; D.products = products; D.customers = custs;
+    const tw = prizes.filter((p) => p.is_active && p.weight > 0).reduce((x, p) => x + p.weight, 0);
+    const KIND = { none: 'ไม่ได้รางวัล (เสียใจด้วย)', points: '⭐ คะแนน', coupon: '🎟️ คูปอง', product: '🎁 สินค้าฟรี', other: '✨ รางวัลอื่น (ร้านส่งมอบเอง)' };
+    const ST = { done: 'ได้รับแล้ว', pending: 'รอรับ/ส่งมอบ', used: 'ลูกค้าแลกแล้ว', delivered: 'ส่งมอบแล้ว' };
+    $('#view').innerHTML = `<form class="card" data-form="wheelset"><h3>🎡 ตั้งค่าวงล้อลุ้นรางวัล</h3>
+      <label class="switch"><input name="on" type="checkbox" ${ws.is_enabled ? 'checked' : ''}> เปิดวงล้อให้ลูกค้า</label>
+      <label>ชื่อวงล้อ<input name="title" required maxlength="60" value="${esc(ws.title)}"></label>
+      <label>คำอธิบาย (ไม่บังคับ)<input name="desc" maxlength="300" value="${esc(ws.description)}"></label>
+      <label>ซื้อสินค้าครบกี่บาทได้ 1 สิทธิ์ (ไม่รวมค่าส่ง คิดหลังหักส่วนลด)<input name="spend" type="number" min="1" step="0.01" required value="${esc(ws.spend_baht)}"></label>
+      <label class="switch"><input name="stack" type="checkbox" ${ws.stackable ? 'checked' : ''}> ทุกครบยอดนี้ได้เพิ่ม 1 สิทธิ์ (เช่น ซื้อ 600 ได้ 3 สิทธิ์) — ถ้าไม่ติ๊ก = ได้ 1 สิทธิ์ต่อออเดอร์</label>
+      <label>สิทธิ์สูงสุดต่อออเดอร์<input name="max" type="number" min="1" max="50" step="1" required value="${esc(ws.max_per_order)}"></label>
+      <p class="muted">ลูกค้าได้สิทธิ์เมื่อออเดอร์ "สำเร็จ" · สิทธิ์ที่ยังไม่หมุนเก็บสะสมไว้หมุนทีเดียวได้ · ยกเลิกออเดอร์สิทธิ์จากออเดอร์นั้นจะถูกหักคืน</p><button>บันทึก</button></form>
+      <div class="row"><h3>🏆 รางวัลในวงล้อ</h3><button data-act="wprize" data-id="">+ เพิ่มรางวัล</button></div>
+      <p class="muted">"น้ำหนัก" ยิ่งมาก โอกาสออกยิ่งสูง (ใส่ 0 = ไม่ออก) · จำกัดจำนวนครั้งที่ออกได้ เมื่อครบรางวัลนั้นจะไม่ถูกสุ่ม · สินค้าฟรีที่สต็อกหมดจะไม่ถูกสุ่ม · ตั้งรางวัล "ไม่ได้รางวัล" เพื่อให้ลุ้นได้จริง</p>
+      ${prizes.map((p) => `<div class="card row"><span>${thumb(p.image_url, '🎡')} <b>${esc(p.title)}</b> ${p.color ? `<span class="pill" style="background:${esc(p.color)};color:#111">สี</span>` : ''}<br><span class="muted">${KIND[p.kind]}${p.kind === 'points' ? ` ${p.points} คะแนน` : p.kind === 'product' ? ` ${esc(products.find((x) => x.id === p.product_id)?.name || '-')} × ${p.qty}` : p.kind === 'coupon' ? ` ${esc(coupons.find((x) => x.id === p.coupon_id)?.title || '-')}` : ''}
+        · โอกาส ${p.is_active && p.weight > 0 && tw ? (p.weight / tw * 100).toFixed(1) + '%' : '0%'} · ออกแล้ว ${p.wins_count}${p.max_wins ? '/' + p.max_wins : ''}</span></span>
+        <span>${sw('data-wpactive', p.id, p.is_active, 'เปิด')} <button class="alt" data-act="wprize" data-id="${p.id}">แก้ไข</button> <button class="danger" data-act="wprizedel" data-id="${p.id}">ลบ</button></span></div>`).join('') || '<p class="muted">ยังไม่มีรางวัล</p>'}
+      <form class="card" data-form="givespins"><h3>ให้สิทธิ์หมุนด้วยมือ</h3>
+        <label>ลูกค้า<select name="user">${custs.map((c) => `<option value="${c.id}">${esc(c.display_name || c.id)}</option>`).join('')}</select></label>
+        <label>จำนวนสิทธิ์ (ติดลบ = หักออก)<input name="n" type="number" step="1" min="-1000" max="1000" required value="1"></label><button>บันทึก</button></form>
+      <h3>📜 ประวัติการหมุน</h3><div class="table"><table><thead><tr><th>วันที่</th><th>ลูกค้า</th><th>ผลที่ได้</th><th>สถานะ</th></tr></thead><tbody>
+      ${wins.map((w) => `<tr><td>${fmtDate(w.created_at)}</td><td>${esc(w.profiles?.display_name || '-')}</td><td>${esc(w.title)}${w.kind === 'product' ? `<br><span class="muted">${esc(w.product_name || '')} × ${w.qty}</span>` : ''}</td>
+        <td>${w.kind === 'none' ? '-' : `<span class="pill">${ST[w.status]}</span>`}${w.kind === 'other' && w.status === 'pending' ? ` <button class="alt mini" data-act="winship" data-id="${w.id}">ส่งมอบแล้ว</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">ยังไม่มีการหมุน</td></tr>'}</tbody></table></div>`;
   },
   // ---------- Popup โปรโมชั่น ----------
   async popup() {
@@ -460,6 +491,26 @@ function openPrize(id) {
     <label>ใช้กี่คะแนนต่อ 1 ชิ้น<input name="cost" type="number" min="1" max="1000000" step="1" required value="${esc(r.points_cost)}"></label>
     <label class="switch"><input name="active" type="checkbox" ${r.is_active ? 'checked' : ''}> เปิดให้แลก</label><p><button>บันทึก</button></p></form>`);
 }
+function openWPrize(id) {
+  const p = D.wprizes.find((x) => x.id == id) || { kind: 'none', weight: 10, qty: 1, is_active: true };
+  const singles = D.products.filter((x) => x.kind === 'single');
+  modal(`<form data-form="wprize" data-id="${p.id || ''}"><h3>${p.id ? 'แก้ไขรางวัล' : 'เพิ่มรางวัลในวงล้อ'}</h3>
+    <label>ชื่อรางวัล (แสดงบนวงล้อ)<input name="title" required maxlength="60" value="${esc(p.title)}" placeholder="เช่น ยาฝาเงินฟรี / 50 คะแนน / เสียใจด้วย"></label>
+    <label>รูปรางวัล (ไม่บังคับ แสดงบนวงล้อและตอนถูกรางวัล)<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    ${p.image_url ? `<label class="switch"><input name="noimg" type="checkbox"> ลบรูปเดิม</label>` : ''}
+    <label>ประเภทรางวัล<select name="kind"><option value="none" ${p.kind === 'none' ? 'selected' : ''}>ไม่ได้รางวัล (เสียใจด้วย / ลุ้นใหม่)</option><option value="points" ${p.kind === 'points' ? 'selected' : ''}>⭐ ได้คะแนน</option><option value="coupon" ${p.kind === 'coupon' ? 'selected' : ''}>🎟️ ได้คูปอง</option><option value="product" ${p.kind === 'product' ? 'selected' : ''}>🎁 ได้สินค้าฟรี (แลกใส่ตะกร้า ตัดสต็อกจริง)</option><option value="other" ${p.kind === 'other' ? 'selected' : ''}>✨ รางวัลอื่น (ร้านส่งมอบเอง)</option></select></label>
+    <label data-k="points">จำนวนคะแนนที่ได้<input name="points" type="number" min="1" step="1" value="${esc(p.points)}"></label>
+    <label data-k="coupon">คูปองที่ให้ (ผู้ชนะได้รับเข้าคูปองของฉันอัตโนมัติ — ควรตั้งคูปองเป็นแบบ "แจกให้กดรับ" ในแท็บโปรโมชั่น)<select name="coupon">${D.coupons.map((c) => `<option value="${c.id}" ${c.id === p.coupon_id ? 'selected' : ''}>${esc(c.title)} (${esc(c.code || 'อัตโนมัติ')})</option>`).join('')}</select></label>
+    <div data-k="product"><label>สินค้าที่ให้ (ติ๊ก "สินค้าสำหรับแลกเท่านั้น" ที่หน้าสินค้าได้ ถ้าไม่ขายหน้าร้าน)<select name="product">${singles.map((x) => `<option value="${x.id}" ${x.id === p.product_id ? 'selected' : ''}>${esc(x.name)}${x.redeem_only ? ' (สำหรับแลก)' : ''}</option>`).join('')}</select></label>
+      <label>จำนวนชิ้นที่ได้<input name="qty" type="number" min="1" max="50" step="1" value="${esc(p.qty)}"></label></div>
+    <label data-k="other">รายละเอียดรางวัล (แจ้งลูกค้า เช่น ร้านจะติดต่อกลับ)<input name="note" maxlength="200" value="${esc(p.note)}"></label>
+    <label>น้ำหนักโอกาสออก (ยิ่งมากยิ่งออกบ่อย 0 = ไม่ออก)<input name="weight" type="number" min="0" max="100000" step="1" required value="${esc(p.weight)}"></label>
+    <label>จำกัดจำนวนครั้งที่ออกได้ (เว้นว่าง = ไม่จำกัด)<input name="maxw" type="number" min="1" step="1" value="${esc(p.max_wins)}"></label>
+    <label>สีช่องบนวงล้อ (ไม่บังคับ)<input name="color" type="color" value="${col(p.color, '#f97316')}"></label>
+    <label class="switch"><input name="usecolor" type="checkbox" ${p.color ? 'checked' : ''}> ใช้สีที่เลือก (ไม่ติ๊ก = สีอัตโนมัติ)</label><br>
+    <label class="switch"><input name="active" type="checkbox" ${p.is_active ? 'checked' : ''}> เปิดใช้งาน</label><p><button>บันทึก</button></p></form>`);
+  kindUI('wprize');
+}
 function openPopup(id) {
   const p = D.popups.find((x) => x.id == id) || { is_active: true, show_mode: 'session', snooze_minutes: 10, show_snooze: true, delay_seconds: 0 };
   modal(`<form data-form="popup" data-id="${p.id || ''}"><h3>${p.id ? 'แก้ไข Popup' : 'เพิ่ม Popup'}</h3>
@@ -488,20 +539,35 @@ function openNews(id) {
     <label class="switch"><input name="active" type="checkbox" ${n.is_active ? 'checked' : ''}> แสดงในหน้าร้าน</label><p><button>บันทึก</button></p></form>`);
 }
 function openCoupon(id) {
-  const c = D.coupons.find((x) => x.id == id) || { kind: 'percent', is_active: true, min_total: 0 };
-  modal(`<form data-form="coupon" data-id="${c.id || ''}"><h3>${c.id ? 'แก้ไขโปรโมชั่น' : 'เพิ่มโปรโมชั่น'}</h3>
-    <label>ชื่อโปรโมชั่น<input name="title" required maxlength="80" value="${esc(c.title)}"></label>
-    <label>โค้ดส่วนลด (A-Z 0-9 - _ ยาว 3-30) เว้นว่าง = ลดอัตโนมัติเมื่อยอดถึง<input name="code" maxlength="30" pattern="[A-Za-z0-9_-]{3,30}" value="${esc(c.code)}"></label>
-    <label>ประเภท<select name="kind"><option value="percent" ${c.kind === 'percent' ? 'selected' : ''}>เปอร์เซ็นต์ (%)</option><option value="fixed" ${c.kind === 'fixed' ? 'selected' : ''}>จำนวนเงิน (บาท)</option></select></label>
-    <label>มูลค่าส่วนลด<input name="value" type="number" min="0.01" step="0.01" required value="${esc(c.value)}"></label>
+  const c = D.coupons.find((x) => x.id == id) || { kind: 'percent', is_active: true, min_total: 0, per_user_uses: 1, is_public: true };
+  const singles = D.products.filter((x) => x.kind === 'single');
+  modal(`<form data-form="coupon" data-id="${c.id || ''}"><h3>${c.id ? 'แก้ไขโปรโมชั่น/คูปอง' : 'เพิ่มโปรโมชั่น/คูปอง'}</h3>
+    <label>ชื่อคูปอง<input name="title" required maxlength="80" value="${esc(c.title)}" placeholder="เช่น ลด 10% / ส่งฟรี / ซื้อ 1 แถม 1"></label>
+    <label>คำอธิบาย (ไม่บังคับ แสดงให้ลูกค้าเห็น)<input name="desc" maxlength="300" value="${esc(c.description)}"></label>
+    <label>ประเภทคูปอง<select name="kind"><option value="percent" ${c.kind === 'percent' ? 'selected' : ''}>ลดเป็นเปอร์เซ็นต์ (%)</option><option value="fixed" ${c.kind === 'fixed' ? 'selected' : ''}>ลดเป็นจำนวนเงิน (บาท)</option><option value="free_ship" ${c.kind === 'free_ship' ? 'selected' : ''}>🚚 ส่งฟรี</option></select></label>
+    <div data-k="percent fixed"><label>มูลค่าส่วนลด (% หรือ บาท ตามประเภท)<input name="value" type="number" min="0.01" step="0.01" value="${esc(c.kind === 'free_ship' || c.kind === 'bogo' ? '' : c.value)}"></label>
+      <label data-k="percent">ลดสูงสุด (บาท) ไม่บังคับ<input name="max" type="number" min="0.01" step="0.01" value="${esc(c.max_discount)}"></label></div>
+    <label>โค้ดคูปอง (A-Z 0-9 - _ ยาว 3-30) ${c.claimable ? '(จำเป็น เว้นว่าง = สร้างให้อัตโนมัติ)' : 'เว้นว่าง = ลดอัตโนมัติเมื่อยอดถึง (ใช้ได้เฉพาะแบบลด % / บาท)'}<input name="code" maxlength="30" pattern="[A-Za-z0-9_-]{3,30}" value="${esc(c.code)}"></label>
     <label>ยอดซื้อขั้นต่ำ (บาท)<input name="min" type="number" min="0" step="0.01" value="${esc(c.min_total)}"></label>
-    <label>ลดสูงสุด (บาท) สำหรับแบบ % ไม่บังคับ<input name="max" type="number" min="0.01" step="0.01" value="${esc(c.max_discount)}"></label>
+    <fieldset><legend><b>การแจกและจำนวนสิทธิ์</b></legend>
+      <label class="switch"><input name="claimable" type="checkbox" ${c.claimable ? 'checked' : ''}> 🎟️ แจกให้ลูกค้ากด "รับคูปอง" (เก็บเข้าคูปองของฉัน แล้วเลือกใช้ที่ตะกร้า)</label><br>
+      <label>จำนวนคนที่กดรับได้ (เว้นว่าง = ไม่จำกัด)<input name="climit" type="number" min="1" step="1" value="${esc(c.claim_limit)}"></label>
+      <label>ใช้ได้กี่ครั้งต่อคน<input name="peruser" type="number" min="1" max="1000" step="1" required value="${esc(c.per_user_uses)}"></label>
+      <label>จำกัดจำนวนครั้งที่ใช้รวมทุกคน (เว้นว่าง = ไม่จำกัด)<input name="limit" type="number" min="1" step="1" value="${esc(c.usage_limit)}"></label>
+      <label class="switch"><input name="public" type="checkbox" ${c.is_public ? 'checked' : ''}> แสดงในหน้า "คูปอง" ของลูกค้า (แบบมีโค้ดที่ไม่ต้องกดรับ)</label></fieldset>
     <label>วันเริ่มต้น<input name="from" type="datetime-local" value="${toLocal(c.starts_at)}"></label>
     <label>วันหมดอายุ<input name="to" type="datetime-local" value="${toLocal(c.ends_at)}"></label>
-    <label>จำกัดจำนวนครั้งที่ใช้ (ไม่บังคับ)<input name="limit" type="number" min="1" step="1" value="${esc(c.usage_limit)}"></label>
     <label class="switch"><input name="active" type="checkbox" ${c.is_active ? 'checked' : ''}> เปิดใช้งาน</label>
-    <p class="muted">โค้ดหนึ่งตัวใช้ได้คนละ 1 ครั้ง</p><p><button>บันทึก</button></p></form>`);
+    <p><button>บันทึก</button></p></form>`);
+  couponKindUI();
 }
+function kindUI(name) {
+  const f = document.querySelector(`[data-form=${name}]`); if (!f) return;
+  f.querySelectorAll('[data-k]').forEach((el) => { el.hidden = !el.dataset.k.split(' ').includes(f.kind.value); });
+  if (name === 'coupon' && f.value) f.value.required = ['percent', 'fixed'].includes(f.kind.value);
+  if (name === 'wprize') { f.points.required = f.kind.value === 'points'; }
+}
+const couponKindUI = () => kindUI('coupon');
 async function openCustomer(id) {
   const c = D.customers.find((x) => x.id === id);
   const [hist, addrs, stamps, plog, progs] = await Promise.all([
@@ -604,6 +670,9 @@ document.addEventListener('click', async (e) => {
   else if (act === 'prize') { if (!D.products.some((x) => x.kind === 'single')) return toast('ต้องมีสินค้าก่อน', true); openPrize(id); }
   else if (act === 'prizedel' && confirm('ลบของรางวัลนี้? (ประวัติการแลกเดิมยังอยู่)')) { check(await db.from('point_rewards').delete().eq('id', id)); toast('ลบแล้ว'); views.loyalty(); }
   else if (act === 'popedit') openPopup(id);
+  else if (act === 'wprize') openWPrize(id);
+  else if (act === 'wprizedel' && confirm('ลบรางวัลนี้? (ประวัติการหมุนเดิมยังอยู่)')) { check(await db.from('wheel_prizes').delete().eq('id', id)); toast('ลบแล้ว'); views.wheel(); }
+  else if (act === 'winship') { check(await db.from('wheel_wins').update({ status: 'delivered' }).eq('id', id)); toast('บันทึกว่าส่งมอบแล้ว'); views.wheel(); }
   else if (act === 'popdel' && confirm('ลบ Popup นี้?')) { check(await db.from('promo_popups').delete().eq('id', id)); toast('ลบแล้ว'); views.popup(); }
   else if (act === 'poppreview') { const p = D.popups.find((x) => x.id == id); if (p) showPromo(p, { preview: true }); }
   else if (act === 'newsdel' && confirm('ลบข่าวนี้?')) { check(await db.from('news').delete().eq('id', id)); toast('ลบแล้ว'); views.news(); }
@@ -671,6 +740,8 @@ document.addEventListener('input', (e) => { if (e.target.id === 'search') { ui.q
 document.addEventListener('change', async (e) => {
   const el = e.target, d = el.dataset;
   if (el.id === 'status') { ui.status = el.value; drawTable(); return; }
+  if (el.name === 'kind' && el.closest('[data-form=coupon]')) { kindUI('coupon'); return; }
+  if (el.name === 'kind' && el.closest('[data-form=wprize]')) { kindUI('wprize'); return; }
   const upd = async (table, id, patch, ok, undo) => {
     const { error } = await db.from(table).update(patch).eq('id', id);
     if (error) { undo(); toast(friendly(error.message), true); } else toast(ok);
@@ -679,6 +750,7 @@ document.addEventListener('change', async (e) => {
   else if (d.active) await upd('products', d.active, { is_active: el.checked }, el.checked ? 'แสดงสินค้าแล้ว' : 'ซ่อนสินค้าแล้ว', () => { el.checked = !el.checked; });
   else if (d.cactive) await upd('coupons', d.cactive, { is_active: el.checked }, el.checked ? 'เปิดโปรโมชั่นแล้ว' : 'ปิดโปรโมชั่นแล้ว', () => { el.checked = !el.checked; });
   else if (d.feat) await upd('products', d.feat, { is_featured: el.checked }, el.checked ? 'ตั้งเป็นสินค้าแนะนำแล้ว' : 'เอาออกจากสินค้าแนะนำแล้ว', () => { el.checked = !el.checked; });
+  else if (d.wpactive) await upd('wheel_prizes', d.wpactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
   else if (d.pactive) await upd('point_rewards', d.pactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
   else if (d.popactive) await upd('promo_popups', d.popactive, { is_active: el.checked }, el.checked ? 'เปิด Popup แล้ว' : 'ปิด Popup แล้ว', () => { el.checked = !el.checked; });
   else if (d.nactive) await upd('news', d.nactive, { is_active: el.checked }, 'บันทึกแล้ว', () => { el.checked = !el.checked; });
@@ -770,8 +842,15 @@ document.addEventListener('submit', async (e) => {
       const image_url = f.image.files[0] ? await upload('product-images', f.image.files[0], 'cat-') : null;
       check(await db.from('categories').insert({ name: f.n.value.trim(), icon: f.icon.value.trim() || null, image_url })); toast('เพิ่มหมวดหมู่แล้ว'); views.categories();
     } else if (kind === 'coupon') {
-      const row = { title: f.title.value, code: f.code.value.trim().toUpperCase() || null, kind: f.kind.value, value: f.value.value, min_total: f.min.value || 0,
-        max_discount: num(f.max.value), starts_at: fromLocal(f.from.value), ends_at: fromLocal(f.to.value), usage_limit: num(f.limit.value), is_active: f.active.checked };
+      const kind = f.kind.value, claimable = f.claimable.checked;
+      let code = f.code.value.trim().toUpperCase() || null;
+      if (claimable && !code) code = 'C' + Math.random().toString(36).slice(2, 8).toUpperCase();
+      if (!code && !['percent', 'fixed'].includes(kind)) code = 'C' + Math.random().toString(36).slice(2, 8).toUpperCase();
+      const row = { title: f.title.value, description: f.desc.value.trim() || null, code, kind, value: ['percent', 'fixed'].includes(kind) ? Number(f.value.value) : 0, min_total: f.min.value || 0,
+        max_discount: kind === 'percent' ? num(f.max.value) : null, starts_at: fromLocal(f.from.value), ends_at: fromLocal(f.to.value), usage_limit: num(f.limit.value), is_active: f.active.checked,
+        claimable, claim_limit: claimable ? num(f.climit.value) : null, per_user_uses: Number(f.peruser.value) || 1, is_public: f.public.checked || claimable,
+      };
+      if (['percent', 'fixed'].includes(kind) && !(row.value > 0)) return toast('กรุณากรอกมูลค่าส่วนลด', true);
       check(await (id ? db.from('coupons').update(row).eq('id', id) : db.from('coupons').insert(row)));
       $('#modal').close(); toast('บันทึกโปรโมชั่นแล้ว'); views.promos();
     } else if (kind === 'settings') {
@@ -780,6 +859,21 @@ document.addEventListener('submit', async (e) => {
       if (f.logo.files[0]) row.logo_url = await upload('product-images', f.logo.files[0], 'logo-'); else if (f.nologo?.checked) row.logo_url = null;
       check(await db.from('shop_settings').update(row).eq('id', true));
       applyTheme(f.color.value); toast('บันทึกแล้ว');
+    } else if (kind === 'wheelset') {
+      check(await db.from('wheel_settings').update({ is_enabled: f.on.checked, title: f.title.value.trim(), description: f.desc.value.trim() || null, spend_baht: Number(f.spend.value), stackable: f.stack.checked, max_per_order: Number(f.max.value) }).eq('id', true));
+      toast('บันทึกวงล้อแล้ว'); views.wheel();
+    } else if (kind === 'givespins') {
+      check(await db.rpc('admin_give_spins', { p_user: f.user.value, p_delta: Number(f.n.value) })); toast('ปรับสิทธิ์หมุนแล้ว'); views.wheel();
+    } else if (kind === 'wprize') {
+      const k = f.kind.value, old = D.wprizes.find((x) => x.id == id);
+      const row = { title: f.title.value.trim(), kind: k, weight: Number(f.weight.value), max_wins: num(f.maxw.value), is_active: f.active.checked, color: f.usecolor.checked ? f.color.value : null,
+        points: k === 'points' ? Number(f.points.value) : null, coupon_id: k === 'coupon' ? Number(f.coupon.value) || null : null, product_id: k === 'product' ? Number(f.product.value) || null : null,
+        qty: k === 'product' ? Number(f.qty.value) || 1 : 1, note: k === 'other' ? f.note.value.trim() || null : null };
+      if (k === 'coupon' && !row.coupon_id) return toast('กรุณาเลือกคูปอง (สร้างได้ที่แท็บโปรโมชั่น)', true);
+      if (k === 'product' && !row.product_id) return toast('กรุณาเลือกสินค้า', true);
+      if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'wheel-'); else if (f.noimg?.checked) row.image_url = null;
+      check(await (id ? db.from('wheel_prizes').update(row).eq('id', id) : db.from('wheel_prizes').insert(row)));
+      $('#modal').close(); toast('บันทึกรางวัลแล้ว'); views.wheel();
     } else if (kind === 'prize') {
       const row = { title: f.title.value.trim(), product_id: Number(f.product.value), points_cost: Number(f.cost.value), is_active: f.active.checked };
       check(await (id ? db.from('point_rewards').update(row).eq('id', id) : db.from('point_rewards').insert(row)));
@@ -798,39 +892,4 @@ document.addEventListener('submit', async (e) => {
       if (f.image.files[0]) row.image_url = await upload('product-images', f.image.files[0], 'news-'); else if (f.noimg?.checked) row.image_url = null;
       check(await (id ? db.from('news').update(row).eq('id', id) : db.from('news').insert(row)));
       $('#modal').close(); toast('บันทึกข่าวแล้ว'); views.news();
-    } else if (kind === 'shopinfo') {
-      check(await db.from('shop_settings').update({ announce_text: f.ann.value.trim() || null, announce_color: f.ac.value, announce_text_color: f.at.value, announce_size: Number(f.asz.value), announce_speed: Number(f.asp.value), announce_marquee: f.amq.checked, announce_bold: f.abd.checked,
-        shop_about: f.about.value.trim() || null, contact_phone: f.phone.value.trim() || null, line_id: f.lineid.value.trim() || null, shop_hours: f.hours.value.trim() || null,
-        free_shipping_min: num(f.freemin.value), order_note_enabled: f.note.checked }).eq('id', true));
-      toast('บันทึกแล้ว'); views.store();
-    } else if (kind === 'payment') {
-      const row = { bank_name: f.bank.value.trim() || null, bank_account: f.acc.value.trim() || null, bank_account_name: f.accname.value.trim() || null, promptpay_id: f.pp.value.trim() || null, order_prefix: f.prefix.value.trim().toUpperCase() };
-      if (f.qr.files[0]) row.payment_qr_url = await upload('product-images', f.qr.files[0], 'qr-'); else if (f.noqr?.checked) row.payment_qr_url = null;
-      check(await db.from('shop_settings').update(row).eq('id', true)); toast('บันทึกช่องทางชำระเงินแล้ว'); views.store();
-    } else if (kind === 'banner') {
-      const file = f.image.files[0];
-      if (!file && !f.title.value.trim()) return toast('ใส่รูปหรือหัวข้ออย่างน้อยหนึ่งอย่าง', true);
-      const image_url = file ? await upload('product-images', file, 'banners-') : null;
-      check(await db.from('banners').insert({ image_url, title: f.title.value || null, subtitle: f.sub.value || null })); toast('เพิ่มแบนเนอร์แล้ว'); views.store();
-    }
-  } finally { button.disabled = false; }
-});
-
-(async () => {
-  const session = (await db.auth.getSession()).data.session;
-  if (!session) { $('#view').innerHTML = '<p class="center"><button class="line" onclick="login()">เข้าสู่ระบบด้วย LINE</button></p>'; return; }
-  role = (await db.rpc('my_role')).data;
-  if (!role) { $('#view').textContent = 'บัญชีนี้ไม่มีสิทธิ์เข้าหลังร้าน'; return; }
-  applyTheme((await db.from('shop_settings').select('theme_color').single()).data?.theme_color);
-  $('#roleTag').textContent = role === 'owner' ? 'เจ้าของ' : 'พนักงาน';
-  const allowed = Object.keys(TABS).filter((k) => role === 'owner' || !OWNER_ONLY.includes(k));
-  $('#tabs').innerHTML = allowed.map((k) => `<button role="tab" data-act="tab" data-id="${k}">${TABS[k]}</button>`).join('');
-  ready = true;
-  D.settings = (await db.from('shop_settings').select('*').single()).data || {};
-  listenOrders();
-  refreshBadge();
-  setView(allowed[0]);
-})();
-</script>
-</body>
-</html>
+    } else
