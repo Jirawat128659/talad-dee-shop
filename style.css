@@ -158,3 +158,18 @@ fieldset legend{padding:0 6px}
 /* v6: รางวัลในตะกร้า / ประวัติการแลก */
 .rwline{background:var(--brand-soft);border-radius:10px;padding:6px 10px;margin:4px 0}
 .rwline .tag{font-weight:700;color:var(--brand)}
+
+/* v7: ซื้อเลย / สถานะออเดอร์ / เลือกคูปอง */
+button.buy{background:#111827;color:#fff;margin-top:4px}
+.card button.buy{width:100%}
+.bottom .badge{position:absolute;top:0;right:18%;background:#e11d48;color:#fff;border-radius:999px;min-width:18px;height:18px;padding:0 5px;font-size:.7rem;line-height:18px;text-align:center;font-weight:700}
+.ostrip{display:flex;flex-direction:column;gap:2px;margin:8px 0;padding:10px 14px;border-radius:12px;background:#fff7ed;border:1px solid #fed7aa;cursor:pointer}
+.ostrip.shipping{background:#eff6ff;border-color:#bfdbfe}.ostrip.delivered{background:#ecfdf5;border-color:#a7f3d0}
+.couponpick{display:block;width:100%;text-align:left;margin:4px 0;background:var(--brand-soft);color:var(--ink);border:1px dashed var(--brand)}
+.couponpick.on{background:var(--brand);color:#fff}.couponpick.on .muted{color:#fff}.couponpick:disabled{opacity:.55;cursor:not-allowed}
+
+/* v8: วงล้อ */
+.wheelwrap{position:relative;max-width:320px;margin:18px auto 4px}
+#wheelBox{border-radius:50%;box-shadow:0 6px 24px #0003,0 0 0 6px var(--brand);will-change:transform}
+.wpointer{position:absolute;top:-18px;left:50%;transform:translateX(-50%);font-size:2rem;line-height:1;color:#e11d48;z-index:2;text-shadow:0 2px 4px #0004}
+#spinBtn{font-size:1.1rem;padding:12px 32px;border-radius:999px}
